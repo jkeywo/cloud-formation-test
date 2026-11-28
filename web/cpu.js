@@ -25,6 +25,17 @@ vec4 sampleField(vec2 pos) {
   return mix(mix(cell(p), cell(p + ivec2(1,0)), f.x),
                    mix(cell(p + ivec2(0,1)), cell(p + ivec2(1,1)), f.x), f.y);
 }
+float grain(vec2 point) {
+  vec2 p = fract(point * vec2(.1031,.11369));
+  p += dot(p, p.yx + 19.19);
+  return fract(p.x * p.y);
+}
+float cloudTexture(vec2 pos) {
+  vec2 p = floor(pos);
+  vec2 f = smoothstep(vec2(0.),vec2(1.),fract(pos));
+  return mix(mix(grain(p),grain(p + vec2(1,0)),f.x),
+             mix(grain(p + vec2(0,1)),grain(p + vec2(1,1)),f.x),f.y);
+}
 void main() {
   vec2 pos = uv * vec2(grid) - 0.5;
   vec4 state = sampleField(pos);
@@ -34,7 +45,7 @@ void main() {
   sky = mix(sky,vec3(.22,.36,.46),clamp(state.w * 3.,0.,.65));
   float density = (state.y + state.z) * opacity;
   vec4 sunward = sampleField(pos - vec2(.8,1.25));
-  float textureDetail = sin(dot(pos,vec2(2.25,1.63))) * sin(dot(pos,vec2(-1.41,2.73)));
+  float textureDetail = cloudTexture(pos * 1.4) + cloudTexture(pos * .6 + 31.7) - 1.;
   float lighting = clamp(.70 + 1.8 * (state.y + state.z - sunward.y - sunward.z) + .035 * textureDetail, .25, 1.);
   float alpha = vapour ? smoothstep(.02,.85,state.x) : 1. - exp(-2.1 * density * (1. + .12 * textureDetail));
   vec3 iceTint = mix(vec3(1.,.98,.95),vec3(.86,.92,1.),clamp(state.z * 5.,0.,1.));

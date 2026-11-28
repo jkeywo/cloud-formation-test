@@ -32,6 +32,17 @@ fn sampleField(pos: vec2f) -> vec4f {
     return mix(mix(cell(p), cell(p + vec2i(1,0)), f.x),
                     mix(cell(p + vec2i(0,1)), cell(p + vec2i(1,1)), f.x), f.y);
 }
+fn grain(point: vec2f) -> f32 {
+    var p = fract(point * vec2f(.1031,.11369));
+    p += vec2f(dot(p, p.yx + 19.19));
+    return fract(p.x * p.y);
+}
+fn cloudTexture(pos: vec2f) -> f32 {
+    let p = floor(pos);
+    let f = smoothstep(vec2f(0),vec2f(1),fract(pos));
+    return mix(mix(grain(p),grain(p + vec2f(1,0)),f.x),
+               mix(grain(p + vec2f(0,1)),grain(p + vec2f(1,1)),f.x),f.y);
+}
 @fragment fn fragment(input: Vertex) -> @location(0) vec4f {
     let pos = input.uv * vec2f(dimensions()) - 0.5;
     let water = sampleField(pos);
@@ -41,7 +52,7 @@ fn sampleField(pos: vec2f) -> vec4f {
     let rainSky = mix(sky, vec3f(.22,.36,.46), clamp(water.w * 3, 0, .65));
     let density = (water.y + water.z) * display.opacity;
     let sunward = sampleField(pos - vec2f(.8,1.25));
-    let textureDetail = sin(dot(pos,vec2f(2.25,1.63))) * sin(dot(pos,vec2f(-1.41,2.73)));
+    let textureDetail = cloudTexture(pos * 1.4) + cloudTexture(pos * .6 + 31.7) - 1.;
     let lighting = clamp(.70 + 1.8 * (water.y + water.z - sunward.y - sunward.z) + .035 * textureDetail, .25, 1.);
     let alpha = select(1. - exp(-2.1 * density * (1. + .12 * textureDetail)), smoothstep(.02,.85,water.x), vapour);
     let iceTint = mix(vec3f(1.,.98,.95),vec3f(.86,.92,1.),clamp(water.z * 5, 0, 1));
