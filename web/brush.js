@@ -1,6 +1,5 @@
 const element = id => document.getElementById(id);
-const kinds = ['Moisture', 'Dry air', 'Updraft'];
-const colours = ['#80e4d1', '#f6b38f', '#c9aaff'];
+const colours = ['#80e4d1', '#f6b38f', '#c9aaff', '#9ac5ff', '#f2a2ca'];
 const viewport = element('viewport');
 const overlay = element('brush-overlay');
 const pinLimit = 8;
@@ -10,7 +9,7 @@ export function cleanBrush(raw) {
   const integer = (value, fallback, min, max) =>
     Number.isInteger(value) ? Math.max(min, Math.min(value, max)) : fallback;
   return {
-    kind: integer(raw?.kind, 0, 0, 2),
+    kind: integer(raw?.kind, 0, 0, 4),
     size: integer(raw?.size, 7, 2, 24),
     strength: integer(raw?.strength, 65, 5, 100),
     depth: integer(raw?.depth, 12, 3, 50),
@@ -23,9 +22,11 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
   let active;
   let cursor;
   const slices = { satellite: 30, section: 50 };
+  const kinds = volume ? ['Moisture', 'Dry air', 'High pressure', 'Inflow velocity', 'Low pressure']
+    : ['Moisture', 'Dry air', 'Updraft'];
   const brushSettings = () => {
     const value = preference();
-    return { ...value, kind: !volume && view() === 'satellite' && value.kind === 2 ? 0 : value.kind };
+    return { ...value, kind: !volume && (value.kind > 2 || (view() === 'satellite' && value.kind === 2)) ? 0 : value.kind };
   };
 
   function displayPosition(b) {
@@ -67,6 +68,11 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
     if (!pins.some(pin => pin.id === selection)) selection = undefined;
     if (action === 'move' && !selection) action = 'paint';
     element('brush-tool').options[2].disabled = !volume && view() === 'satellite';
+    element('brush-tool').options[2].textContent = kinds[2];
+    for (const option of [...element('brush-tool').options].slice(3)) {
+      option.hidden = !volume;
+      option.disabled = !volume;
+    }
     element('brush-tool').value = options.kind;
     for (const name of ['size', 'strength', 'depth']) element('brush-' + name).value = options[name];
     element('edit-slice').hidden = !orbit;
@@ -88,10 +94,11 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
     for (const pin of pins) list.add(new Option(`${kinds[pin.kind]} ${pin.id}`, pin.id));
     list.value = selection ?? '';
     list.disabled = orbit;
-    element('brush-help').textContent = orbit ? 'Drag to rotate the atmosphere. Edit a slice to paint or pin sources.'
+    element('brush-help').textContent = orbit ? 'Drag to rotate. Edit a slice to set edge conditions.'
       : action === 'move' ? 'Tap the new source position.'
       : action === 'pin' ? 'Tap the canvas to pin a source.'
-        : `Drag on the canvas to ${['add moisture', 'dry the air', 'create an updraft'][options.kind]}.`;
+        : volume ? 'Drag to apply the selected condition at the nearest edge.'
+          : `Drag on the canvas to ${['add moisture', 'dry the air', 'create an updraft'][options.kind]}.`;
     renderOverlay();
   }
 
@@ -104,7 +111,15 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
     const [y, z] = !volume ? [row, .5]
       : satellite ? [1 - slices.satellite / 100, row] : [row, slices.section / 100];
     const { size, strength, depth, kind } = brushSettings();
-    return { x, y, z, view: view(), radius: size / 100, depth: depth / 100, strength: strength / 100, kind };
+    return onEdge({ x, y, z, view: view(), radius: size / 100, depth: depth / 100, strength: strength / 100, kind });
+  }
+
+  function onEdge(b) {
+    if (!volume) return b;
+    const dx = Math.min(b.x, 1 - b.x);
+    const dz = Math.min(b.z, 1 - b.z);
+    if (b.view === 'section' || dx <= dz) return { ...b, x: b.x < .5 ? 0 : 1 };
+    return { ...b, z: b.z < .5 ? 0 : 1 };
   }
 
   function stamp(entry, brush) {
@@ -124,7 +139,7 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
         const t = i * spacing / distance;
         active.point = { ...b, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t,
           z: a.z + (b.z - a.z) * t };
-        stamp(active.entry, active.point);
+        stamp(active.entry, onEdge(active.point));
       }
     }
     renderOverlay();
@@ -204,7 +219,7 @@ export function brushBatch(entry, start, includeStrokes) {
   const pack = (b, scale) => [b.x, b.y, b.z, b.radius, b.depth, b.strength * scale, b.kind,
     Number(b.view === 'satellite')];
   return { used: queued.length, brush: Float32Array.from([
-    ...entry.pins.flatMap(b => pack(b, b.kind === 2 ? .035 : .014)),
-    ...queued.flatMap(b => pack(b, b.kind === 2 ? .32 : .18)),
+    ...entry.pins.flatMap(b => pack(b, b.kind >= 2 ? .035 : .014)),
+    ...queued.flatMap(b => pack(b, b.kind >= 2 ? .32 : .18)),
   ]) };
 }

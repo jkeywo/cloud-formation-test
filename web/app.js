@@ -1,4 +1,4 @@
-import { cleanParameters, parameters, scenarios, views, weatherTick, weatherWorld } from './model.js';
+import { cleanParameters, parameters, scenarioParameters, scenarios, views, weatherTick, weatherWorld } from './model.js';
 import { cpuRenderer, loadCpu } from './cpu.js';
 import { brushBatch, cleanBrush, setUpBrush } from './brush.js';
 import { orbitCamera } from './orbit.js';
@@ -182,9 +182,10 @@ function buildControls() {
   panel.replaceChildren();
   const sky = activeView() === 'section';
   for (const [title, names] of [
-    ['Transport', ['windDirection', 'windSpeed', ...(sky ? ['shear'] : [])]],
-    ['Formation', sky ? ['moisture', 'lift', 'stability', 'cap', 'temperature', 'freezing',
+    [volume ? 'Boundary flow' : 'Transport', ['windDirection', 'windSpeed', ...(sky ? ['shear'] : [])]],
+    ['Formation', sky ? ['moisture', ...(!volume ? ['lift'] : []), 'stability', 'cap', 'temperature', 'freezing',
       'upperMoisture', 'moistureHeight', 'rain'] : ['moisture', 'bandStrength']],
+    ...(volume ? [['Surface energy', ['lift']]] : []),
     ['Inputs and sinks', ['sourceCycle', 'drying']],
     ['Advanced', ['mixing', 'gradient', 'moistureDepth', 'condensation', 'evaporation']
       .filter(name => Object.hasOwn(preset(), name))],
@@ -197,8 +198,14 @@ function buildControls() {
     group.append(heading);
     for (const name of names) {
       const [labelText, min, max, step, , , unit] = parameters[name];
-      const caption = sky && name === 'moisture' ? 'Surface moisture'
-        : name === 'lift' ? 'Background lift' : labelText;
+      const boundaryLabels = {
+        moisture: 'Low-level inflow moisture', upperMoisture: 'Moisture in inflow layer',
+        moistureHeight: 'Inflow layer altitude', moistureDepth: 'Inflow layer thickness',
+        windDirection: 'Inflow direction', windSpeed: 'Boundary inflow speed', shear: 'Inflow shear',
+        lift: 'Solar ground heating', sourceCycle: 'Heating and front cycle',
+      };
+      const caption = (volume && boundaryLabels[name]) || (sky && name === 'moisture' ? 'Surface moisture'
+        : name === 'lift' ? 'Background lift' : labelText);
       const label = document.createElement('label');
       label.className = 'slider';
       const text = document.createElement('span');
@@ -313,7 +320,7 @@ for (const [id, scenario] of Object.entries(scenarios)) element('scenario').add(
 element('load-scenario').onclick = () => {
   const name = element('scenario').value;
   slot().scenario = name;
-  slot().section = cleanParameters('section', scenarios[name]);
+  slot().section = cleanParameters('section', scenarioParameters(name, volume));
   if (!volume) settings.view = 'section';
   save();
   buildControls();

@@ -16,12 +16,12 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 ## Controls
 
 - The **3D** view opens by default. Drag with one finger or a mouse to orbit the atmosphere. Use the mouse wheel to zoom, or focus the canvas and use the arrow keys to orbit. **Reset camera** restores the opening angle.
-- Choose **Satellite**, **Cross-section**, or **Edit a slice** to paint and pin sources precisely. Return to **3D** to see the result from any angle. Each CPU or GPU backend resumes its previous atmosphere. Changing the seed rebuilds the worlds.
+- Choose **Satellite**, **Cross-section**, or **Edit a slice** to set conditions at the edge. Satellite can reach all four lateral faces and Cross-section reaches the left and right faces of the selected slice. Strokes and pins snap to the nearest visible edge. Return to **3D** to see the result from any angle. Each CPU or GPU backend resumes its previous atmosphere. Changing the seed rebuilds the worlds.
 - The views share a **64 × 64 × 32** atmosphere. Satellite shows a top-down projection and paints at the selected altitude. Cross-section displays and paints on the selected depth slice. Brush depth controls how far the effect reaches off that plane. Add `?volume=0` to the URL to use the independent 2D worlds and their original grid sizes. In that mode, Satellite supports moisture and dry-air brushes and moisture pins.
-- Drag on the canvas to add **Moisture**, **Dry air**, or an **Updraft**. Set brush size and strength before painting. **Pin source** places a steady moisture input, drying sink, or updraft on the next tap. Choose a source from the list to move or delete it.
+- Drag to apply **Moisture**, **Dry air**, **High pressure**, **Low pressure**, or **Inflow velocity** at the nearest face. Set size and strength before painting. **Pin source** makes the selected condition persistent. Choose a source from the list to move or delete it. The independent 2D worlds retain their original tools.
 - **Pause** freezes the simulation. Faint brush marks show pending input. **Step** applies pending input as it advances the simulation. A long queue can span multiple ticks. **Restart** rebuilds the active world from its seed, clears brushes and pins, and keeps the pause state.
 - **Cloud water** displays shaded liquid clouds, cool-toned ice, and rain below the cloud base. **Vapour** displays humidity. Wind direction 0° moves right. In the overhead view, 90° moves towards the bottom of the map. Vertical wind shear changes the east–west wind with altitude.
-- **Source cycle** sets how often feeding regions pulse. Different regions peak at different times. **Dry-air exchange** sets how quickly drier surroundings dilute vapour, cloud droplets, and ice. Rain carries water down and drains at the surface.
+- **Boundary flow** sets the direction, speed, and shear of incoming air. Low-level and layered moisture settings define its humidity. Interior horizontal wind comes from the pressure and velocity fields. **Solar ground heating** warms the ground layer, and the warmed air can rise. **Heating and front cycle** sets the period of the time-varying ground heating and incoming pressure. **Dry-air exchange** removes water from the atmosphere. Rain drains at the surface.
 - The six numbered slots autosave parameters and brush settings. **Load scenario** applies its atmospheric conditions to the active slot and restarts the scene. **Reset preset** restores defaults for the active slot. Source positions are session state and are cleared by restart or reload.
 
 ## Cloud scenarios
@@ -34,7 +34,7 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 | Cumulonimbus | Feed a deep column with moisture and lift, then vary rain formation and upper wind shear. |
 | Cirrus | Move the moist layer above the freezing height and change the shear to stretch the ice cloud. |
 
-The automaton transports vapour, droplets, ice, and rain using nearby cells. Temperature and altitude affect saturation and freezing. Stability and the adjustable cap limit rising air. Rain falls and can evaporate in dry air. The horizontal axes wrap and the upper and lower atmospheric boundaries clamp.
+The 3D automaton updates pressure from local convergence, accelerates air down pressure gradients, and transports vapour, droplets, ice, and heat with the resulting flow. Moisture enters through the sides and clouds and vapour can leave at outflow faces. Solar heating enters through the ground alone. Temperature and altitude affect saturation and freezing. Stability and the adjustable cap limit rising air. Rain falls and can evaporate in dry air. The 2D compatibility worlds retain their wrapped horizontal boundaries and original sources.
 
 ## Tests and diagnostics
 
@@ -66,7 +66,7 @@ cloudFormationTest.startBenchmark()
 cloudFormationTest.stopBenchmark()
 ```
 
-The report includes achieved simulation Hz, mean FPS, and p50/p95/p99 frame intervals. When the adapter exposes timestamp queries it also reports mean GPU compute and rendering times. GPU frame counters use completed submissions. Software-adapter results are functional checks. Use a hardware-backed browser for throughput measurements. `await cloudFormationTest.snapshot()` returns metadata and interleaved vapour and total cloud. Pass `{ full: true }` to inspect the full cell records. Each record contains vapour, liquid cloud, ice, rain, local lift, seeded forcing, source phase, and local moist-layer offset. GPU snapshots use explicit readback.
+The report includes achieved simulation Hz, mean FPS, and p50/p95/p99 frame intervals. When the adapter exposes timestamp queries it also reports mean GPU compute and rendering times. GPU frame counters use completed submissions. Software-adapter results are functional checks. Use a hardware-backed browser for throughput measurements. `await cloudFormationTest.snapshot()` returns metadata and interleaved vapour and total cloud. Pass `{ full: true }` to inspect the full cell records. The first four fields are vapour, liquid cloud, ice, and rain. In 3D, the next four are heat, pressure, X velocity, and Z velocity. Pressure and velocities use `0.5` as neutral. The independent 2D worlds use these slots for local lift, seeded forcing, source phase, and moist-layer offset. GPU snapshots use explicit readback.
 
 ## GitHub Pages
 

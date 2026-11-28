@@ -55,9 +55,9 @@ async function pinSource(page, kind, x, y) {
   await page.mouse.click(position.x, position.y);
 }
 
-async function sweep(page, touch) {
-  const a = await point(page, .16, .52);
-  const b = await point(page, .82, .52);
+async function sweep(page, touch, edge = false) {
+  const a = await point(page, edge ? .02 : .16, edge ? .16 : .52);
+  const b = await point(page, edge ? .02 : .82, edge ? .82 : .52);
   if (touch) {
     const cdp = await page.context().newCDPSession(page);
     try {
@@ -79,22 +79,26 @@ async function checkBrush(page, touch, shared = false) {
   await selectScenario(page, 'cumulus');
   if (shared) await page.locator('#section').click();
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 0);
-  await sweep(page, touch);
+  await sweep(page, touch, shared);
   assert.ok(await page.evaluate(() => cloudFormationTest.settings().pendingStrokes) >= 12);
   assert.ok(await page.locator('#brush-overlay .queued').count() >= 12);
-  const effect = async () => page.evaluate(async () => {
+  const effect = async () => page.evaluate(async edge => {
     const { dimensions: [width, height, depth], fields } = await cloudFormationTest.snapshot({ full: true });
     const z = Math.floor(depth / 2);
     const row = Math.floor(height * .52);
-    return Array.from({ length: 9 }, (_, i) => fields[((z * height + row) * width + Math.floor(width * (.20 + i * .07))) * 8]);
-  });
+    return Array.from({ length: 9 }, (_, i) => {
+      const along = .20 + i * .07;
+      return fields[((z * height + (edge ? Math.floor(height * along) : row)) * width +
+        (edge ? 0 : Math.floor(width * along))) * 8];
+    });
+  }, shared);
   const before = await effect();
   await page.locator('#step').click();
   await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
   const after = await effect();
   assert.ok(after.every((value, index) => value > before[index] + .025), 'Brush stamps connect between touch samples');
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().pendingStrokes), 0);
-  await pinSource(page, 2, .55, .62);
+  await pinSource(page, 2, shared ? .40 : .55, .62);
   const pin = await page.evaluate(() => cloudFormationTest.settings().pins[0]);
   await page.locator('#move-source').click();
   const next = await point(page, .63, .73);
@@ -262,14 +266,18 @@ async function gpu(page, shared = false) {
         if (tick === 1) {
           await pinSource(page, 0, .51, .49);
           if (view === 'section') await pinSource(page, 2, .47, .65);
+          if (shared) {
+            await pinSource(page, 3, .1, .59);
+            await pinSource(page, 4, .88, .40);
+          }
           await page.locator('#brush-tool').selectOption('1');
-          await sweep(page, false);
+          await sweep(page, false, shared);
         }
         await page.evaluate(target => {
           for (let index = 0; index < target; index++) document.querySelector('#step').click();
         }, tick === 0 ? 0 : tick === 1 ? 1 : 59);
         await page.waitForFunction(target => cloudFormationTest.settings().tick === target, tick);
-        const difference = await page.evaluate(async ({ tick, backend, view }) => {
+        const difference = await page.evaluate(async ({ tick, backend, view, shared }) => {
           const { fields: state } = await cloudFormationTest.snapshot({ full: true });
           if (backend === 'cpu') {
             window.cpuFixtures[tick] = state;
@@ -289,7 +297,10 @@ async function gpu(page, shared = false) {
               cell = index;
             }
           }
-          if (view === 'section' && tick === 60) {
+          if (shared && tick === 60 && !state.some((value, index) => index % 8 === 6 && Math.abs(value - .5) > .04)) {
+            return { missing: 'flow' };
+          }
+          if (!shared && view === 'section' && tick === 60) {
             for (const [field, name] of [[2, 'ice'], [3, 'rain']]) {
               if (!state.some((value, index) => index % 8 === field && value > .02)) return { missing: name };
             }
@@ -297,7 +308,7 @@ async function gpu(page, shared = false) {
           return { max, cell, changed, gpu: [...state.slice(cell - 1, cell + 1)],
             cpu: [...window.cpuFixtures[tick].slice(cell - 1, cell + 1)],
             initial: [...window.cpuFixtures[0].slice(cell - 1, cell + 1)] };
-        }, { tick, backend, view });
+        }, { tick, backend, view, shared });
         if (backend === 'gpu') assert.ok(difference.max <= tolerance, `${view} tick ${tick}: ${JSON.stringify(difference)}`);
       }
     }

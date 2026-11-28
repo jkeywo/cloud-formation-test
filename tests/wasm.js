@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { initialWorld, cleanParameters, weatherTick, weatherWorld, scenarios } from '../web/model.js';
+import { initialWorld, cleanParameters, scenarioParameters, weatherTick, weatherWorld, scenarios } from '../web/model.js';
 
 const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]));
 const wasm = instance.exports;
 function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before) {
   const initial = weatherWorld(dimensions, sky, seed, scenario);
-  const p = cleanParameters(sky ? 'section' : 'satellite', { ...scenarios[scenario], ...change });
+  const recipe = scenario ? scenarioParameters(scenario, dimensions[2] > 1) : {};
+  const p = cleanParameters(sky ? 'section' : 'satellite', { ...recipe, ...change });
   function state() {
     return new Float32Array(wasm.memory.buffer, wasm.weather_state(), initial.state.length);
   }
@@ -91,15 +92,31 @@ function centreOfPaint(shear, row) {
 const upperShift = centreOfPaint(1.2, 23) - centreOfPaint(0, 23);
 const lowerShift = centreOfPaint(1.2, 92) - centreOfPaint(0, 92);
 assert.ok(upperShift > lowerShift + 10, 'Shear moves upper moisture downstream faster');
-const volume = [64, 32, 64];
-const initialDeck = simulate(volume, true, 1, 'stratocumulus', 220);
-const laterDeck = simulate(volume, true, 1, 'stratocumulus', 440);
-let formed = 0, cleared = 0;
-for (let i = 0; i < initialDeck.length; i += 8) {
-  if (initialDeck[i + 1] < .035 && laterDeck[i + 1] > .065) formed++;
-  if (initialDeck[i + 1] > .065 && laterDeck[i + 1] < .035) cleared++;
+const volume = [16, 16, 16];
+const readCell = (state, x, y, z, field) => state[((z * 16 + y) * 16 + x) * 8 + field];
+const calm = { windSpeed: 0, moisture: 0, upperMoisture: 0, lift: 0, drying: 0 };
+const edgePulse = tick => tick < 12 ? [0, .53, .53, .20, .25, .12, 2, 0,
+  0, .53, .53, .20, .25, .14, 0, 0] : [];
+const baseline = simulate(volume, true, 1, '', 1, calm);
+const disturbed = simulate(volume, true, 1, '', 1, calm, edgePulse);
+assert.ok(readCell(disturbed, 0, 8, 8, 0) > readCell(baseline, 0, 8, 8, 0) + .10);
+assert.equal(readCell(disturbed, 1, 8, 8, 0), readCell(baseline, 1, 8, 8, 0));
+assert.equal(readCell(disturbed, 15, 8, 8, 0), readCell(baseline, 15, 8, 8, 0));
+const progressed = simulate(volume, true, 1, '', 20, calm, edgePulse);
+assert.ok(readCell(progressed, 2, 8, 8, 6) > .51, 'A pressure front generates inward wind behind the boundary');
+assert.ok(readCell(progressed, 2, 8, 8, 0) > readCell(baseline, 2, 8, 8, 0) + .02,
+  'The current carries boundary moisture into the atmosphere');
+const sunny = { ...calm, lift: 3 };
+const firstHeat = simulate(volume, true, 1, '', 1, sunny);
+assert.ok(readCell(firstHeat, 8, 15, 8, 4) > 0 && readCell(firstHeat, 8, 14, 8, 4) === 0,
+  'Solar heat enters at the ground');
+const rising = simulate(volume, true, 1, '', 100, sunny);
+assert.ok(readCell(rising, 8, 12, 8, 4) > .01, 'Buoyancy carries solar heat upwards');
+for (const [scenario, channel] of [['cumulus', 1], ['cirrus', 2]]) {
+  const state = simulate([64, 32, 64], true, 1, scenario, 350);
+  assert.ok(state.some((value, i) => i % 8 === channel && value > .035 &&
+    (i >> 3) % 64 >= 4 && (i >> 3) % 64 < 60), `${scenario} develops cloud away from the boundary`);
 }
-assert.ok(formed > 30 && cleared > 30, 'The shared deck grows and clears in different places over a cycle');
 const atmosphere = { moisture: 0, upperMoisture: 0 };
 const retained = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: 0 });
 const exhausted = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: .035 });

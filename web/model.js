@@ -98,6 +98,16 @@ export const scenarios = {
     moistureHeight: .86, moistureDepth: .035, evaporation: .18, sourceCycle: 10, drying: .007 },
 };
 
+export function scenarioParameters(name, volume) {
+  const recipe = scenarios[name];
+  if (!volume) return recipe;
+  const boundary = {
+    cumulus: { upperMoisture: .025, moistureHeight: .29, moistureDepth: .09, drying: .006 },
+    stratocumulus: { upperMoisture: .033, moistureDepth: .075 },
+  };
+  return { ...recipe, windSpeed: Math.max(.72, recipe.windSpeed ?? .72), ...boundary[name] };
+}
+
 export function weatherWorld(dimensions, sky, seed, scenario) {
   const [w, h, d] = dimensions;
   const state = new Float32Array(w * h * d * 8);
@@ -108,6 +118,15 @@ export function weatherWorld(dimensions, sky, seed, scenario) {
       state[i * 8 + 1] = initial.state[i * 2 + 1];
       state[i * 8 + 5] = initial.forcing[i];
       state[i * 8 + 6] = initial.state[i * 2];
+    }
+    return { state, dimensions };
+  }
+  if (d > 1) {
+    for (let z = 0; z < d; z++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = ((z * h + y) * w + x) * 8;
+      const patch = smoothNoise(seed, x / w, z / d, 8, true);
+      state[i] = .22 + .065 * patch + .10 * y / (h - 1);
+      state[i + 5] = state[i + 6] = state[i + 7] = .5;
     }
     return { state, dimensions };
   }

@@ -1,4 +1,6 @@
 namespace {
+// The volume stores heat, pressure and two horizontal velocities in the four air
+// channels. The independent 2D worlds retain their original source fields.
 struct Cell { float v, c, ice, rain, lift, forcing, phase, layerOffset; };
 struct Brush { float x, y, z, radius, depth, amount, kind, reserved; };
 constexpr int capacity = 1024 * 1024;
@@ -23,41 +25,54 @@ void* weather_brushes() { return brushes; }
 void weather_tick() {
     const int w = int(p[0]), h = int(p[1]), d = int(p[2]);
     const bool sky = p[3] != 0;
+    const bool open = d > 1;
     const int stamps = int(p[4]);
     if (w < 2 || h < 2 || d < 1 || w > 1024 || h > 1024 || d > 64 ||
         w * h * d > capacity || stamps < 0 || stamps > 128 ||
         (w & (w - 1)) || (h & (h - 1)) || (d & (d - 1))) return;
-    const float xscale = w / 256.0f, yscale = h / 128.0f, zscale = d / 256.0f;
+    const float xscale = w / 256.0f, yscale = h / 128.0f;
     const auto* old = states[side];
     auto* next = states[side ^ 1];
     auto id = [=](int x, int y, int z) {
-        return ((z & (d - 1)) * h + (sky ? limit(y, h - 1) : y & (h - 1))) * w + (x & (w - 1));
+        return ((open ? limit(z, d - 1) : z & (d - 1)) * h +
+            (sky ? limit(y, h - 1) : y & (h - 1))) * w + (open ? limit(x, w - 1) : x & (w - 1));
     };
     for (int z = 0; z < d; ++z) for (int y = 0; y < h; ++y) {
         const float altitude = 1.0f - float(y) / (h - 1);
         const float layer = sky ? max(0, 1 - abs(altitude - p[16]) * 8) : 0;
         const float cap = sky ? clamp((p[16] - altitude) * 11 + 0.45f) : 1;
-        const float ux = clamp((p[5] + p[19] * altitude * float(sky)) * xscale, -.8f, .8f);
-        const float uz = d > 1 ? clamp(p[6] * zscale, -.2f, .2f) : 0.0f;
+        const float legacyX = clamp((p[5] + p[19] * altitude * float(sky)) * xscale, -.8f, .8f);
         const float cold = sky ? clamp((altitude - p[18] - p[17] * .19f) * 7) : 0;
         for (int x = 0; x < w; ++x) {
             const int i = (z * h + y) * w + x;
             const Cell a = old[i];
+            const bool edgeX = x == 0 || x == w - 1;
+            const bool edgeZ = open && (z == 0 || z == d - 1);
+            const bool edge = open && (edgeX || edgeZ);
+            const float inwardX = x == 0 ? 1.f : (x == w - 1 ? -1.f : 0.f);
+            const float inwardZ = z == 0 ? 1.f : (z == d - 1 ? -1.f : 0.f);
+            const Cell left = old[id(x - 1, y, z)], right = old[id(x + 1, y, z)];
+            const Cell near = old[id(x, y, z - 1)], far = old[id(x, y, z + 1)];
+            const float ux = open ? (a.phase - .5f) * 1.30f : legacyX;
+            const float uz = open ? (a.layerOffset - .5f) * 1.30f : 0.f;
+            const float inflow = max(0.f, inwardX * p[5]) + max(0.f, inwardZ * p[6]);
             const Cell nx = old[id(x + (ux < 0 ? 1 : -1), y, z)];
             const Cell nz = d > 1 ? old[id(x, y, z + (uz < 0 ? 1 : -1))] : a;
             const Cell up = old[id(x, y + 1, z)];
             const Cell down = old[id(x, y - 1, z)];
             const float forcing = a.forcing;
-            const float cycle = 1 + p[7] + a.phase - altitude * .32f * float(sky);
+            const float cycle = 1 + p[7] + (open ? 0.f : a.phase) - altitude * .32f * float(sky);
             const float pulse = clamp(1 - abs(cycle - int(cycle) - .5f) * 2);
             const float supply = .12f + .88f * pulse * pulse;
             const float thermal = max(0, a.v - .32f) * (1 - p[15]) * (0.45f + forcing) * 1.8f;
-            const float lift = sky ? (p[12] * forcing * (.95f - .40f * altitude) * (.24f + .70f * pulse)
+            const float legacyLift = sky ? (p[12] * forcing * (.95f - .40f * altitude) * (.24f + .70f * pulse)
                 + thermal + a.lift * 2) * cap - (a.rain * .55f + p[23] * (1 - forcing) * 3) : 0;
-            const float uy = clamp((sky ? lift * yscale : -p[6] * xscale), -.65f, .65f);
+            const float buoyancy = (a.lift * (1.5f - p[15]) * 2.2f + (up.forcing - down.forcing) * .45f)
+                * cap - a.rain * .50f;
+            const float uy = clamp(open ? buoyancy : (sky ? legacyLift * yscale : -p[6] * xscale), -.65f, .65f);
             const Cell ny = uy >= 0 ? up : down;
             const float mix = p[9] * .18f;
-            const float wx = abs(ux) * .55f, wy = abs(uy) * .62f, wz = abs(uz);
+            const float wx = abs(ux) * .55f, wy = abs(uy) * .62f, wz = abs(uz) * .45f;
             auto transport = [&](float Cell::*value) {
                 const float at = a.*value;
                 return at + wx * (nx.*value - at) + wy * (ny.*value - at) + wz * (nz.*value - at)
@@ -65,28 +80,52 @@ void weather_tick() {
             };
             const float ground = clamp(1 - altitude * 9);
             float vapour = transport(&Cell::v);
-            vapour += p[8] * (sky ? ground * (.015f + .985f * forcing) :
+            if (!open) vapour += p[8] * (sky ? ground * (.015f + .985f * forcing) :
                 forcing * forcing * p[12]) * supply;
+            if (edge && inflow > 0) {
+                const float layerFeed = clamp(1 - abs(altitude - p[22]) / p[14]);
+                const float incoming = clamp(.15f + p[8] * 24 * (1 - altitude * .6f) + layerFeed * p[21] * 24);
+                vapour += clamp(inflow * .6f) * (incoming - vapour);
+            }
             const float moistHeight = p[22] + (a.layerOffset - .5f) * .18f;
-            if (sky) vapour += p[21] * clamp(1 - abs(altitude - moistHeight) / p[14]) * forcing * supply;
+            if (sky && !open) vapour += p[21] * clamp(1 - abs(altitude - moistHeight) / p[14]) * forcing * supply;
             const float exchange = p[23] * (.35f + .65f * (1 - forcing)) * (1 + a.rain);
             vapour -= exchange * max(0, vapour - .16f);
-            float localLift = a.lift * .965f;
-            for (int j = 0; j < stamps; ++j) {
+            float localLift = open ? transport(&Cell::lift) * .988f : a.lift * .965f;
+            if (open && y == h - 1) {
+                const float surface = .45f + .55f * abs(2.f * x / (w - 1) - 1) * abs(2.f * z / (d - 1) - 1);
+                localLift += (1 - localLift) * p[12] * .035f * supply * surface;
+            }
+            float pressure = a.forcing, vx = a.phase, vz = a.layerOffset;
+            if (open) {
+                const float mean = (left.forcing + right.forcing + near.forcing + far.forcing) * .25f;
+                const float divergence = right.phase - left.phase + far.layerOffset - near.layerOffset;
+                pressure += .16f * (mean - pressure) - divergence * .09f + (.5f - pressure) * .006f;
+                if (inflow > 0) pressure += (.5f + clamp(inflow) * .26f * supply - pressure) * .10f;
+                vx += (left.forcing - right.forcing) * .15f + (.5f - vx) * .012f;
+                vz += (near.forcing - far.forcing) * .15f + (.5f - vz) * .012f;
+                if (edgeX) vx += (.5f + clamp(p[5] + p[19] * altitude * abs(p[5]), -.85f, .85f) * .45f - vx) * .11f;
+                if (edgeZ) vz += (.5f + clamp(p[6], -.85f, .85f) * .45f - vz) * .11f;
+            }
+            for (int j = 0; j < stamps && (!open || edge); ++j) {
                 const Brush b = brushes[j];
                 float dx = abs((x + .5f) / w - b.x);
                 float dy = abs((y + .5f) / h - b.y);
                 float dz = abs((z + .5f) / d - b.z);
-                dx = min(dx, 1 - dx);
+                if (!open) dx = min(dx, 1 - dx);
                 if (!sky) dy = min(dy, 1 - dy);
-                if (d > 1) dz = min(dz, 1 - dz); else dz = 0;
+                if (!open) dz = 0;
                 const float depth = b.depth > 0 ? b.depth : b.radius;
                 const float ry = b.reserved != 0 ? depth : b.radius;
                 const float rz = b.reserved != 0 ? b.radius : depth;
                 if (dx >= b.radius || dy >= ry || dz >= rz) continue;
                 const float falloff = clamp(1 - (dx * dx / (b.radius * b.radius) +
                     dy * dy / (ry * ry) + dz * dz / (rz * rz)));
-                if (b.kind == 2) localLift += falloff * b.amount;
+                if (open && (b.kind == 2 || b.kind == 4)) pressure += falloff * b.amount * (b.kind == 2 ? 1 : -1);
+                else if (open && b.kind == 3) {
+                    vx += inwardX * falloff * b.amount;
+                    vz += inwardZ * falloff * b.amount;
+                } else if (b.kind == 2) localLift += falloff * b.amount;
                 else vapour += falloff * b.amount * (b.kind == 1 ? -1 : 1);
             }
             vapour = clamp(vapour * .9985f);
@@ -94,7 +133,7 @@ void weather_tick() {
             float ice = clamp(transport(&Cell::ice));
             float rain = sky ? clamp(a.rain + wx * (nx.rain - a.rain)
                 + .64f * (down.rain - a.rain)) : 0;
-            const float saturation = sky ? clamp(.78f + p[17] * .16f - p[13] * altitude * .73f
+            const float saturation = sky ? clamp(.78f + p[17] * .16f + (open ? localLift * .14f : 0.f) - p[13] * altitude * .73f
                 - layer * .19f * p[15] + (1 - cap) * .17f + ground * .19f, .09f, 1.0f)
                 : .68f - p[12] * forcing * .30f;
             const float excess = vapour - saturation;
@@ -117,8 +156,10 @@ void weather_tick() {
             const float precip = sky ? max(0, cloud - (.24f - .15f * p[20])) * p[20] * .18f : 0;
             const float rainLoss = min(rain, max(0, saturation - vapour) * .07f);
             rain = (rain + precip - rainLoss) * (y == h - 1 ? .68f : 1.0f);
-            next[i] = {clamp(vapour + rainLoss), clamp((cloud - precip) * (1 - exchange * .8f)),
-                clamp(ice * (1 - exchange * .45f)), clamp(rain), clamp(localLift), forcing, a.phase, a.layerOffset};
+            const float retained = open ? 1 - max(0, -inwardX * ux) * .38f - max(0, -inwardZ * uz) * .38f : 1;
+            next[i] = {clamp((vapour + rainLoss) * retained), clamp((cloud - precip) * (1 - exchange * .8f) * retained),
+                clamp(ice * (1 - exchange * .45f) * retained), clamp(rain * retained),
+                clamp(localLift * retained), clamp(pressure), clamp(vx), clamp(vz)};
         }
     }
     side ^= 1;

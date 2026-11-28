@@ -36,6 +36,8 @@ float* reset(int layers, bool sky) {
     p[15] = 1;
     p[16] = .98f;
     p[18] = .6f;
+    if (layers > 1) for (int z = 0; z < layers; ++z) for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) cell(x, y, z)[5] = cell(x, y, z)[6] = cell(x, y, z)[7] = .5f;
     return p;
 }
 }
@@ -55,8 +57,8 @@ int main() {
     cell(2, 2)[3] = .8f;
     p[6] = -1;
     weather_tick();
-    check(cell(0, 0, depth - 1)[1] > 0 && cell(0, height - 1)[1] == 0,
-          "The volume wraps horizontally and clamps altitude");
+    check(cell(0, 0, depth - 1)[1] == 0 && cell(0, height - 1)[1] == 0,
+          "Open boundaries do not teletransport condensate across the volume");
     check(cell(0, 0)[2] > 0, "Liquid freezes in a cold cell");
     check(cell(2, 3)[3] > cell(2, 2)[3], "Rain falls into the cell below");
     const float* image = weather_projection(width, height, depth, 0, 0);
