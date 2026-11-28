@@ -1,3 +1,5 @@
+import { orbitFragment } from './orbit.js';
+
 const vertex = `#version 300 es
 out vec2 uv;
 void main() {
@@ -71,25 +73,64 @@ export function cpuRenderer(canvas) {
     if (!gl.getShaderParameter(handle, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(handle));
     return handle;
   }
-  const program = gl.createProgram();
   const vs = shader(gl.VERTEX_SHADER, vertex);
-  const fs = shader(gl.FRAGMENT_SHADER, fragment);
-  gl.attachShader(program, vs);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  function link(source) {
+    const program = gl.createProgram();
+    const fs = shader(gl.FRAGMENT_SHADER, source);
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    gl.deleteShader(fs);
+    return program;
+  }
+  const program = link(fragment);
+  const orbitProgram = link(orbitFragment);
   gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  gl.useProgram(program);
+  const pose = gl.getUniformLocation(orbitProgram, 'pose[0]');
   const uniforms = Object.fromEntries(['grid', 'opacity', 'vapour', 'section'].map(key =>
     [key, gl.getUniformLocation(program, key)]));
   const texture = gl.createTexture();
+  const volume = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_3D, volume);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {
+    gl.texParameteri(gl.TEXTURE_3D, axis, gl.CLAMP_TO_EDGE);
+  }
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   let width = 0;
   let height = 0;
-  return (state, columns, rows, opacity, vapour, section) => {
+  let packed;
+  let previousWorld;
+  let previousTick;
+  return {
+    orbit(state, world, tick, camera) {
+      const [w, h, d] = world.dimensions;
+      if (!packed) {
+        packed = new Uint8Array(w * h * d * 4);
+        gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, w, h, d, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      }
+      if (world !== previousWorld || tick !== previousTick) {
+        for (let i = 0, k = 0; i < packed.length; i += 4, k += 8) {
+          packed[i] = state[k] * 255 + .5;
+          packed[i + 1] = state[k + 1] * 255 + .5;
+          packed[i + 2] = state[k + 2] * 255 + .5;
+          packed[i + 3] = state[k + 3] * 255 + .5;
+        }
+        gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, w, h, d, gl.RGBA, gl.UNSIGNED_BYTE, packed);
+        previousWorld = world;
+        previousTick = tick;
+      }
+      gl.useProgram(orbitProgram);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform4fv(pose, camera);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+    plane(state, columns, rows, opacity, vapour, section) {
+    gl.useProgram(program);
     if (width !== columns || height !== rows) {
       width = columns;
       height = rows;
@@ -102,5 +143,6 @@ export function cpuRenderer(canvas) {
     gl.uniform1i(uniforms.vapour, vapour);
     gl.uniform1i(uniforms.section, section);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
   };
 }

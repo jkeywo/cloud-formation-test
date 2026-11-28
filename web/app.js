@@ -1,11 +1,13 @@
 import { cleanParameters, parameters, scenarios, views, weatherTick, weatherWorld } from './model.js';
 import { cpuRenderer, loadCpu } from './cpu.js';
 import { brushBatch, cleanBrush, setUpBrush } from './brush.js';
+import { orbitCamera } from './orbit.js';
 
 const element = id => document.getElementById(id);
 const key = 'cloud-formation-test.settings.v1';
 const sizes = [256, 512, 1024];
 const volume = new URLSearchParams(location.search).get('volume') !== '0';
+const displayViews = volume ? ['orbit', ...views] : views;
 const volumeDimensions = [64, 32, 64];
 const stepTime = 1000 / 60;
 const colours = ['#87e0d4', '#88b9fa', '#b6a3f0', '#e6a4cc', '#efbb83', '#cbdc87'];
@@ -15,7 +17,8 @@ function loadSettings() {
   let raw;
   try { raw = JSON.parse(localStorage.getItem(key)); } catch {}
   return {
-    view: views.includes(raw?.view) ? raw.view : 'satellite',
+    view: volume ? (displayViews.includes(raw?.volumeView) ? raw.volumeView : 'orbit')
+      : (views.includes(raw?.view) ? raw.view : 'satellite'),
     backend: raw?.backend === 'gpu' ? 'gpu' : 'cpu',
     size: sizes.includes(raw?.size) ? raw.size : 512,
     seed: validSeed(raw?.seed) ? raw.seed : 1,
@@ -37,7 +40,12 @@ const slot = () => settings.slots[settings.slot];
 const activeView = () => volume ? 'section' : settings.view;
 const preset = () => slot()[activeView()];
 function save() {
-  try { localStorage.setItem(key, JSON.stringify(settings)); } catch {}
+  let existing;
+  try { existing = JSON.parse(localStorage.getItem(key)); } catch {}
+  try {
+    localStorage.setItem(key, JSON.stringify({ ...settings,
+      view: volume ? existing?.view : settings.view, volumeView: volume ? settings.view : existing?.volumeView }));
+  } catch {}
 }
 
 const cpuWorlds = new Map();
@@ -64,6 +72,7 @@ const tools = setUpBrush({
     dirty = true;
   },
 });
+const camera = orbitCamera(canvas, () => ready && settings.view === 'orbit', () => { dirty = true; });
 
 function cpuState(current) {
   return new Float32Array(wasm.memory.buffer, wasm.weather_state(), current.state.length);
@@ -92,8 +101,12 @@ function world() {
 }
 
 function sync() {
-  for (const view of views) element(view).setAttribute('aria-pressed', view === settings.view);
-  for (const mode of Object.keys(canvas)) canvas[mode].hidden = mode !== backend;
+  element('orbit').hidden = !volume;
+  for (const view of displayViews) element(view).setAttribute('aria-pressed', view === settings.view);
+  for (const mode of Object.keys(canvas)) {
+    canvas[mode].hidden = mode !== backend;
+    canvas[mode].classList.toggle('orbit-camera', settings.view === 'orbit');
+  }
   for (const button of element('slots').children) {
     button.setAttribute('aria-pressed', Number(button.dataset.slot) === settings.slot);
   }
@@ -241,7 +254,7 @@ colours.forEach((colour, index) => {
   };
   element('slots').append(button);
 });
-for (const view of views) {
+for (const view of displayViews) {
   element(view).onclick = () => {
     if (view === settings.view) return;
     settings.view = view;
@@ -253,6 +266,8 @@ for (const view of views) {
     tools.refresh();
   };
 }
+element('edit-slice').onclick = () => element('section').click();
+element('reset-camera').onclick = () => camera.reset();
 element('backend').onchange = event => {
   if (event.target.value === 'gpu' && !gpu) event.target.disabled = true;
   selectBackend(event.target.value);
@@ -334,8 +349,10 @@ function animate(time) {
 function draw(count) {
   const target = canvas[backend];
   const ratio = Math.min(devicePixelRatio || 1, 2);
-  const pixelWidth = Math.min(1024, Math.max(1, Math.round(target.clientWidth * ratio)));
-  const pixelHeight = Math.min(1024, Math.max(1, Math.round(target.clientHeight * ratio)));
+  const maxPixels = settings.view === 'orbit' ? 640 : 1024;
+  const scale = Math.min(ratio, maxPixels / Math.max(1, target.clientWidth, target.clientHeight));
+  const pixelWidth = Math.max(1, Math.round(target.clientWidth * scale));
+  const pixelHeight = Math.max(1, Math.round(target.clientHeight * scale));
   if (target.width !== pixelWidth) target.width = pixelWidth;
   if (target.height !== pixelHeight) target.height = pixelHeight;
   const current = world();
@@ -351,7 +368,9 @@ function draw(count) {
   });
   const section = view === 'section';
   const slice = tools.slice(depth);
-  const display = { opacity: p.opacity, vapour: settings.field === 'vapour', section, slice };
+  const vapour = settings.field === 'vapour';
+  const pose = view === 'orbit' ? camera.parameters(pixelWidth, pixelHeight, p.opacity, vapour) : null;
+  const display = { opacity: p.opacity, vapour, section, slice, camera: pose };
   const sample = benchmark;
   const completed = () => {
     frameCount++;
@@ -371,10 +390,14 @@ function draw(count) {
       if (brush.length) new Float32Array(wasm.memory.buffer, wasm.weather_brushes(), brush.length).set(brush);
       wasm.weather_tick();
     }
-    const rows = section || depth === 1 ? height : depth;
-    const projection = wasm.weather_projection(width, height, depth, Number(section), slice);
-    renderCpu(new Float32Array(wasm.memory.buffer, projection, width * rows * 4),
-      width, rows, display.opacity, display.vapour, section);
+    if (pose) {
+      renderCpu.orbit(cpuState(current), current, current.tick + count, pose);
+    } else {
+      const rows = section || depth === 1 ? height : depth;
+      const projection = wasm.weather_projection(width, height, depth, Number(section), slice);
+      renderCpu.plane(new Float32Array(wasm.memory.buffer, projection, width * rows * 4),
+        width, rows, display.opacity, display.vapour, section);
+    }
     completed();
   }
   if (paused) pendingSteps -= count;

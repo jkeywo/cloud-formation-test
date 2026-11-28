@@ -127,6 +127,7 @@ async function previewScenarios(page) {
 }
 
 async function volume(page) {
+  await page.locator('#satellite').click();
   await selectScenario(page, 'storm');
   for (const [kind, x, y] of [[0, .40, .65], [0, .55, .59], [2, .45, .67], [2, .57, .63]]) {
     await pinSource(page, kind, x, y);
@@ -144,6 +145,22 @@ async function volume(page) {
   const report = await page.evaluate(() => cloudFormationTest.stopBenchmark());
   console.log(JSON.stringify({ cpu: cpus()[0]?.model, os: `${platform()} ${osRelease()}`,
     backend: gpuTest ? 'gpu' : 'cpu', browser: await page.evaluate(() => navigator.userAgent), ...report }));
+}
+
+async function rotateVolume(page) {
+  assert.equal(await page.locator('#orbit').getAttribute('aria-pressed'), 'true');
+  const canvas = page.locator('#cpu');
+  const before = await canvas.screenshot();
+  const tick = await page.evaluate(() => cloudFormationTest.settings().tick);
+  await sweep(page, true);
+  const after = await canvas.screenshot({ path: 'artifacts/orbit-mobile.png' });
+  assert.notDeepEqual(after, before, 'A finger drag rotates the rendered view');
+  assert.deepEqual(await page.evaluate(() => {
+    const { tick, pendingStrokes, pins } = cloudFormationTest.settings();
+    return [tick, pendingStrokes, pins.length];
+  }), [tick, 0, 0], 'Orbiting leaves the paused simulation untouched');
+  await page.locator('#reset-camera').click();
+  assert.deepEqual(await canvas.screenshot(), before);
 }
 
 async function cpu(page) {
@@ -311,6 +328,11 @@ async function gpu(page, shared = false) {
     assert.ok(report.gpuTimings.computeMeanMs >= 0 && report.gpuTimings.renderMeanMs >= 0);
   }
   await page.screenshot({ path: 'artifacts/webgpu.png' });
+  if (shared) {
+    await page.locator('#orbit').click();
+    await page.waitForFunction(() => Number(document.querySelector('#fps').textContent) > 0);
+    await page.screenshot({ path: 'artifacts/orbit-webgpu.png' });
+  }
   await page.evaluate(() => window.testGpuDevice.destroy());
   await page.getByRole('status').filter({ hasText: 'device was lost' }).waitFor();
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().activeBackend), 'cpu');
@@ -356,6 +378,7 @@ async function main() {
     });
     await open(page, (volumeTest || volumeTouch || volumeParity || scenarioPreview) ? url : url + '?volume=0');
     if (volumeTest && gpuTest) await page.waitForFunction(() => cloudFormationTest.settings().activeBackend === 'gpu');
+    if (volumeTouch) await rotateVolume(page);
     await (scenarioPreview ? previewScenarios(page) : volumeTouch ? checkBrush(page, true, true) : volumeTest ? volume(page)
       : gpuTest ? gpu(page, volumeParity) : cpu(page));
     const release = await (await fetch(new URL('release.json', url))).json();

@@ -1,0 +1,53 @@
+struct Camera { eye: vec4f, right: vec4f, up: vec4f, flags: vec4f }
+@group(0) @binding(0) var volume: texture_3d<f32>;
+@group(0) @binding(1) var interpolator: sampler;
+@group(0) @binding(2) var<uniform> camera: Camera;
+
+struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
+@vertex fn vertex(@builtin(vertex_index) index: u32) -> Vertex {
+    let p = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+    return Vertex(vec4f(p * 2 - 1, 0, 1), vec2f(p.x, 1 - p.y));
+}
+
+@fragment fn fragment(input: Vertex) -> @location(0) vec4f {
+    let screen = vec2f(input.uv.x * 2 - 1, 1 - input.uv.y * 2);
+    let direction = -camera.eye.xyz;
+    let origin = -direction * 4 + camera.right.xyz * (screen.x * camera.right.w)
+                               + camera.up.xyz * (screen.y * camera.up.w);
+    let extent = vec3f(1,.58,1);
+    let inverse = sign(direction + .000001) / max(abs(direction),vec3f(.00001));
+    let a = (-extent - origin) * inverse;
+    let b = (extent - origin) * inverse;
+    let entry = min(a,b);
+    let exit = max(a,b);
+    let start = max(max(entry.x,entry.y),entry.z);
+    let end = min(min(exit.x,exit.y),exit.z);
+    var sky = mix(vec3f(.040,.087,.15),vec3f(.16,.26,.37),clamp(input.uv.y,0,1));
+    let ground = origin + direction * ((-.58 - origin.y) * inverse.y);
+    if (direction.y < -.00001 && ground.y < origin.y && max(abs(ground.x),abs(ground.z)) < 1) {
+        let grid = abs(fract(ground.xz * 8 + .5) - .5);
+        let line = 1 - smoothstep(.015,.045,min(grid.x,grid.y));
+        sky = mix(vec3f(.095,.17,.21),vec3f(.19,.32,.35),line * .55);
+    }
+    var cloud = vec4f(0);
+    if (end > start) {
+        let stepSize = (end - start) / 36;
+        for (var i = 0; i < 36; i++) {
+            let point = origin + direction * (start + (f32(i) + .5) * stepSize);
+            var tex = point / (extent * 2) + .5;
+            tex.y = 1 - tex.y;
+            let water = textureSampleLevel(volume,interpolator,tex,0);
+            let vapour = camera.flags.x > .5;
+            let density = select(water.y + water.z + water.w * .20, max(0,water.x - .24) * .45, vapour);
+            if (density < .006) { continue; }
+            let lit = textureSampleLevel(volume,interpolator,tex + vec3f(-.042,-.065,-.034),0);
+            let light = clamp(.66 + 2.2 * ((water.y + water.z) - (lit.y + lit.z)),.19,1);
+            var colour = mix(vec3f(.35,.46,.60),mix(vec3f(1,.98,.95),vec3f(.80,.89,1),clamp(water.z * 5,0,1)),light);
+            if (vapour) { colour = vec3f(.30,.87,.72); }
+            let alpha = 1 - exp(-density * camera.eye.w * stepSize * 5);
+            cloud += (1 - cloud.a) * vec4f(colour * alpha, alpha);
+            if (cloud.a > .985) { break; }
+        }
+    }
+    return vec4f(cloud.rgb + (1 - cloud.a) * sky,1);
+}

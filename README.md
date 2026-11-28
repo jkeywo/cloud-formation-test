@@ -15,7 +15,8 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 
 ## Controls
 
-- Choose **Satellite** or **Cross-section** and a CPU or GPU backend. Each backend resumes its previous atmosphere. Changing the seed rebuilds the worlds.
+- The **3D** view opens by default. Drag with one finger or a mouse to orbit the atmosphere. Use the mouse wheel to zoom, or focus the canvas and use the arrow keys to orbit. **Reset camera** restores the opening angle.
+- Choose **Satellite**, **Cross-section**, or **Edit a slice** to paint and pin sources precisely. Return to **3D** to see the result from any angle. Each CPU or GPU backend resumes its previous atmosphere. Changing the seed rebuilds the worlds.
 - The views share a **64 × 64 × 32** atmosphere. Satellite shows a top-down projection and paints at the selected altitude. Cross-section displays and paints on the selected depth slice. Brush depth controls how far the effect reaches off that plane. Add `?volume=0` to the URL to use the independent 2D worlds and their original grid sizes. In that mode, Satellite supports moisture and dry-air brushes and moisture pins.
 - Drag on the canvas to add **Moisture**, **Dry air**, or an **Updraft**. Set brush size and strength before painting. **Pin source** places a steady moisture input, drying sink, or updraft on the next tap. Choose a source from the list to move or delete it.
 - **Pause** freezes the simulation. Faint brush marks show pending input. **Step** applies pending input as it advances the simulation. A long queue can span multiple ticks. **Restart** rebuilds the active world from its seed, clears brushes and pins, and keeps the pause state.

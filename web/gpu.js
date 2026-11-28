@@ -18,42 +18,47 @@ export async function createGpu(canvas, onLost) {
       if (errors.length) throw new Error(errors.map(error => error.message).join('\n'));
       return module;
     }
-    const [computeModule, renderModule, projectModule] = await Promise.all(
-      ['./weather.wgsl', './render.wgsl', './project.wgsl'].map(shader));
-    const [compute, render, project] = await Promise.all([
-      device.createComputePipelineAsync({ layout: 'auto', compute: { module: computeModule, entryPoint: 'tick' } }),
-      device.createRenderPipelineAsync({
+    const [computeModule, renderModule, projectModule, packModule, orbitModule] = await Promise.all(
+      ['./weather.wgsl', './render.wgsl', './project.wgsl', './orbit-pack.wgsl', './orbit-render.wgsl'].map(shader));
+    const computePipeline = (module, entryPoint) =>
+      device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
+    const renderPipeline = module => device.createRenderPipelineAsync({
         layout: 'auto',
-        vertex: { module: renderModule, entryPoint: 'vertex' },
-        fragment: { module: renderModule, entryPoint: 'fragment', targets: [{ format }] },
-      }),
-      device.createComputePipelineAsync({ layout: 'auto', compute: { module: projectModule, entryPoint: 'project' } }),
+        vertex: { module, entryPoint: 'vertex' },
+        fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
+    });
+    const [compute, render, project, pack, orbit] = await Promise.all([
+      computePipeline(computeModule, 'tick'), renderPipeline(renderModule), computePipeline(projectModule, 'project'),
+      computePipeline(packModule, 'pack'), renderPipeline(orbitModule),
     ]);
     device.lost.then(onLost);
-    return gpuWorlds(device, context, compute, render, project, timing);
+    return gpuWorlds(device, context, { compute, render, project, pack, orbit }, timing);
   } catch (error) {
     device.destroy();
     throw error;
   }
 }
 
-function gpuWorlds(device, context, compute, render, project, timing) {
+function gpuWorlds(device, context, { compute, render, project, pack, orbit }, timing) {
   const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniforms = Array.from({ length: 4 }, () => uniform(96));
   const inputs = Array.from({ length: 4 }, () => device.createBuffer({
     size: 128 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   }));
   const display = uniform(32);
+  const pose = uniform(64);
+  const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   const packet = new ArrayBuffer(32);
   const integers = new Uint32Array(packet);
   const floats = new Float32Array(packet);
   let inFlight = 0;
-  function group(pipeline, buffers) {
+  function resources(pipeline, values) {
     return device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+      entries: values.map((resource, binding) => ({ binding, resource })),
     });
   }
+  const group = (pipeline, buffers) => resources(pipeline, buffers.map(buffer => ({ buffer })));
 
   function world({ state, dimensions }) {
     const [width, height, depth] = dimensions;
@@ -66,10 +71,16 @@ function gpuWorlds(device, context, compute, render, project, timing) {
       group(compute, [field, fields[side ^ 1], inputs[index], buffer])));
     const projections = fields.map(field => group(project, [field, image, display]));
     const renderGroup = group(render, [image, display]);
+    const volume = depth > 1 ? device.createTexture({ dimension: '3d', size: dimensions, format: 'rgba8unorm',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }) : null;
+    const texture = volume?.createView();
+    const packing = texture ? fields.map(buffer => resources(pack, [{ buffer }, texture])) : null;
+    const orbitGroup = texture ? resources(orbit, [texture, sampler, { buffer: pose }]) : null;
+    let volumeDirty = true;
     let side = 0;
 
     return {
-      frame(ticks, { opacity, vapour, section, slice }, onComplete, onTiming) {
+      frame(ticks, { opacity, vapour, section, slice, camera }, onComplete, onTiming) {
         if (inFlight >= 2) return false;
         const encoder = device.createCommandEncoder();
         const timer = timing && onTiming ? frameTimer(device) : null;
@@ -83,20 +94,33 @@ function gpuWorlds(device, context, compute, render, project, timing) {
           pass.end();
           side ^= 1;
         });
-        integers.set([width, height, depth, Number(section), slice, Number(vapour)]);
-        floats[6] = opacity;
-        device.queue.writeBuffer(display, 0, packet);
-        const projection = encoder.beginComputePass();
-        projection.setPipeline(project);
-        projection.setBindGroup(0, projections[side]);
-        projection.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil((section || depth === 1 ? height : depth) / 8));
-        projection.end();
+        if (ticks.length) volumeDirty = true;
+        if (camera) {
+          device.queue.writeBuffer(pose, 0, camera);
+          if (volumeDirty) {
+            const upload = encoder.beginComputePass();
+            upload.setPipeline(pack);
+            upload.setBindGroup(0, packing[side]);
+            upload.dispatchWorkgroups(Math.ceil(width / 4), Math.ceil(height / 4), Math.ceil(depth / 4));
+            upload.end();
+            volumeDirty = false;
+          }
+        } else {
+          integers.set([width, height, depth, Number(section), slice, Number(vapour)]);
+          floats[6] = opacity;
+          device.queue.writeBuffer(display, 0, packet);
+          const projection = encoder.beginComputePass();
+          projection.setPipeline(project);
+          projection.setBindGroup(0, projections[side]);
+          projection.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil((section || depth === 1 ? height : depth) / 8));
+          projection.end();
+        }
         const pass = encoder.beginRenderPass({
           colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }],
           timestampWrites: timer?.renderWrites,
         });
-        pass.setPipeline(render);
-        pass.setBindGroup(0, renderGroup);
+        pass.setPipeline(camera ? orbit : render);
+        pass.setBindGroup(0, camera ? orbitGroup : renderGroup);
         pass.draw(3);
         pass.end();
         timer?.resolve(encoder, ticks.length);
@@ -121,6 +145,7 @@ function gpuWorlds(device, context, compute, render, project, timing) {
       destroy() {
         fields.forEach(field => field.destroy());
         image.destroy();
+        volume?.destroy();
       },
     };
   }

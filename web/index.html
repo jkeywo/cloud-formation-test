@@ -15,16 +15,17 @@
     <header>
       <h1>Cloud Formation Lab</h1>
       <div class="segmented" aria-label="Simulation view">
-        <button id="satellite" aria-pressed="true">Satellite</button>
+        <button id="orbit" aria-pressed="true">3D</button>
+        <button id="satellite" aria-pressed="false">Satellite</button>
         <button id="section" aria-pressed="false">Cross-section</button>
       </div>
     </header>
     <div id="viewport">
-      <canvas id="cpu" aria-label="CPU cloud simulation"></canvas>
-      <canvas id="gpu" aria-label="GPU cloud simulation" hidden></canvas>
+      <canvas id="cpu" aria-label="Cloud simulation" tabindex="0"></canvas>
+      <canvas id="gpu" aria-label="Cloud simulation" tabindex="0" hidden></canvas>
       <svg id="brush-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
       <div class="viewport-top">
-        <span id="view-label">SATELLITE</span>
+        <span id="view-label">3D ATMOSPHERE</span>
         <label class="field-label" for="field">Display</label>
         <select id="field"><option value="cloud">Cloud water</option><option value="vapour">Vapour</option></select>
       </div>
@@ -58,6 +59,9 @@
     </section>
     <section class="control-group setup" aria-label="Canvas tools">
       <h2>Canvas tools</h2>
+      <button id="edit-slice" hidden>Edit a slice</button>
+      <button id="reset-camera" hidden>Reset camera</button>
+      <div id="brush-editor" class="setup">
       <label>Brush <select id="brush-tool">
         <option value="0">Moisture</option><option value="1">Dry air</option><option value="2">Updraft</option>
       </select></label>
@@ -71,6 +75,7 @@
       <label>Sources <select id="source-list"><option value="">No sources</option></select></label>
       <div class="source-actions"><button id="move-source" aria-pressed="false">Move</button>
         <button id="delete-source">Delete</button></div>
+      </div>
       <p id="brush-help">Drag on the canvas to add moisture.</p>
     </section>
     <div id="controls"></div>
