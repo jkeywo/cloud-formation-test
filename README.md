@@ -17,9 +17,10 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 
 - Choose **Satellite** or **Cross-section** and a CPU or GPU backend. Each backend resumes its previous atmosphere. Changing the seed rebuilds the worlds.
 - The views share a **64 × 64 × 32** atmosphere. Satellite shows a top-down projection and paints at the selected altitude. Cross-section displays and paints on the selected depth slice. Brush depth controls how far the effect reaches off that plane. Add `?volume=0` to the URL to use the independent 2D worlds and their original grid sizes. In that mode, Satellite supports moisture and dry-air brushes and moisture pins.
-- Drag on the canvas to add **Moisture**, **Dry air**, or an **Updraft**. Set brush size and strength before painting. **Pin source** places a steady moisture or lift source on the next tap. Choose a source from the list to move or delete it.
+- Drag on the canvas to add **Moisture**, **Dry air**, or an **Updraft**. Set brush size and strength before painting. **Pin source** places a steady moisture input, drying sink, or updraft on the next tap. Choose a source from the list to move or delete it.
 - **Pause** freezes the simulation. Faint brush marks show pending input. **Step** applies pending input as it advances the simulation. A long queue can span multiple ticks. **Restart** rebuilds the active world from its seed, clears brushes and pins, and keeps the pause state.
-- **Cloud water** displays liquid clouds, lavender ice, and rain in blue below the cloud base. **Vapour** displays humidity. Wind direction 0° moves right. In the overhead view, 90° moves towards the bottom of the map. Vertical wind shear changes the east–west wind with altitude.
+- **Cloud water** displays shaded liquid clouds, cool-toned ice, and rain below the cloud base. **Vapour** displays humidity. Wind direction 0° moves right. In the overhead view, 90° moves towards the bottom of the map. Vertical wind shear changes the east–west wind with altitude.
+- **Source cycle** sets how often feeding regions pulse. Different regions peak at different times. **Dry-air exchange** sets how quickly drier surroundings dilute vapour, cloud droplets, and ice. Rain carries water down and drains at the surface.
 - The six numbered slots autosave parameters and brush settings. **Load scenario** applies its atmospheric conditions to the active slot and restarts the scene. **Reset preset** restores defaults for the active slot. Source positions are session state and are cleared by restart or reload.
 
 ## Cloud scenarios
@@ -64,7 +65,7 @@ cloudFormationTest.startBenchmark()
 cloudFormationTest.stopBenchmark()
 ```
 
-The report includes achieved simulation Hz, mean FPS, and p50/p95/p99 frame intervals. When the adapter exposes timestamp queries it also reports mean GPU compute and rendering times. GPU frame counters use completed submissions. Software-adapter results are functional checks. Use a hardware-backed browser for throughput measurements. `await cloudFormationTest.snapshot()` returns metadata and interleaved vapour and total cloud. Pass `{ full: true }` to inspect the full cell records. Each record contains vapour, liquid cloud, ice, rain, local lift, seeded forcing, and two reserved fields. GPU snapshots use explicit readback.
+The report includes achieved simulation Hz, mean FPS, and p50/p95/p99 frame intervals. When the adapter exposes timestamp queries it also reports mean GPU compute and rendering times. GPU frame counters use completed submissions. Software-adapter results are functional checks. Use a hardware-backed browser for throughput measurements. `await cloudFormationTest.snapshot()` returns metadata and interleaved vapour and total cloud. Pass `{ full: true }` to inspect the full cell records. Each record contains vapour, liquid cloud, ice, rain, local lift, seeded forcing, source phase, and local moist-layer offset. GPU snapshots use explicit readback.
 
 ## GitHub Pages
 

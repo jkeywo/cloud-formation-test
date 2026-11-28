@@ -9,6 +9,7 @@ const gpuTest = process.argv.includes('--gpu');
 const volumeTest = process.argv.includes('--volume');
 const volumeTouch = process.argv.includes('--volume-touch');
 const volumeParity = process.argv.includes('--volume-parity');
+const scenarioPreview = process.argv.includes('--scenario-preview');
 const root = resolve(__dirname, '../build/site');
 const prefix = '/cloud-formation-test/';
 const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
@@ -109,8 +110,20 @@ async function checkBrush(page, touch, shared = false) {
   await page.locator('#delete-source').click();
   assert.deepEqual(await page.evaluate(() => cloudFormationTest.settings().pins), []);
   await pinSource(page, 0, .52, .5);
+  await pinSource(page, 1, .34, .48);
+  assert.ok(await page.evaluate(() => cloudFormationTest.settings().pins.some(pin => pin.kind === 1)));
   await page.locator('#restart').click();
   assert.deepEqual(await page.evaluate(() => cloudFormationTest.settings().pins), []);
+}
+
+async function previewScenarios(page) {
+  await page.locator('#section').click();
+  await page.locator('#pause').click();
+  for (const scenario of ['cumulus', 'stratus', 'stratocumulus', 'storm', 'cirrus']) {
+    await selectScenario(page, scenario);
+    await page.waitForFunction(() => cloudFormationTest.settings().tick >= 270);
+    await page.screenshot({ path: 'artifacts/weather-' + scenario + '.png' });
+  }
 }
 
 async function volume(page) {
@@ -341,14 +354,14 @@ async function main() {
     if (volumeTest && gpuTest) await page.addInitScript(() => {
       localStorage.setItem('cloud-formation-test.settings.v1', '{"backend":"gpu"}');
     });
-    await open(page, (volumeTest || volumeTouch || volumeParity) ? url : url + '?volume=0');
+    await open(page, (volumeTest || volumeTouch || volumeParity || scenarioPreview) ? url : url + '?volume=0');
     if (volumeTest && gpuTest) await page.waitForFunction(() => cloudFormationTest.settings().activeBackend === 'gpu');
-    await (volumeTouch ? checkBrush(page, true, true) : volumeTest ? volume(page)
+    await (scenarioPreview ? previewScenarios(page) : volumeTouch ? checkBrush(page, true, true) : volumeTest ? volume(page)
       : gpuTest ? gpu(page, volumeParity) : cpu(page));
     const release = await (await fetch(new URL('release.json', url))).json();
     assert.ok(assets.length > 3 && assets.every(asset => asset.startsWith(`${url}assets/${release.release}/`)));
     assert.deepEqual(errors, []);
-    if (!gpuTest && !volumeTest && !volumeTouch) {
+    if (!gpuTest && !volumeTest && !volumeTouch && !scenarioPreview) {
       const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true,
         isMobile: browserType === chromium });
       await touch.addInitScript(() => {

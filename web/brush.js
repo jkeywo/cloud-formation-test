@@ -73,7 +73,7 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
     element('brush-slice').value = slices[view()];
     element('slice-title').textContent = view() === 'satellite'
       ? `Altitude ${slices.satellite}%` : `Slice ${slices.section}%`;
-    element('pin-tool').disabled = !entry || options.kind === 1 || pins.length === pinLimit;
+    element('pin-tool').disabled = !entry || pins.length === pinLimit;
     if (element('pin-tool').disabled && action === 'pin') action = 'paint';
     element('pin-tool').setAttribute('aria-pressed', action === 'pin');
     element('move-source').setAttribute('aria-pressed', action === 'move');

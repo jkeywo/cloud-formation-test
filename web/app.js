@@ -172,6 +172,7 @@ function buildControls() {
     ['Transport', ['windDirection', 'windSpeed', ...(sky ? ['shear'] : [])]],
     ['Formation', sky ? ['moisture', 'lift', 'stability', 'cap', 'temperature', 'freezing',
       'upperMoisture', 'moistureHeight', 'rain'] : ['moisture', 'bandStrength']],
+    ['Inputs and sinks', ['sourceCycle', 'drying']],
     ['Advanced', ['mixing', 'gradient', 'moistureDepth', 'condensation', 'evaporation']
       .filter(name => Object.hasOwn(preset(), name))],
     ['Appearance', ['opacity']],

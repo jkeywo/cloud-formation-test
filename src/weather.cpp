@@ -1,5 +1,5 @@
 namespace {
-struct Cell { float v, c, ice, rain, lift, forcing, reserved[2]; };
+struct Cell { float v, c, ice, rain, lift, forcing, phase, layerOffset; };
 struct Brush { float x, y, z, radius, depth, amount, kind, reserved; };
 constexpr int capacity = 1024 * 1024;
 Cell states[2][capacity];
@@ -48,8 +48,12 @@ void weather_tick() {
             const Cell up = old[id(x, y + 1, z)];
             const Cell down = old[id(x, y - 1, z)];
             const float forcing = a.forcing;
+            const float cycle = 1 + p[7] + a.phase - altitude * .32f * float(sky);
+            const float pulse = clamp(1 - abs(cycle - int(cycle) - .5f) * 2);
+            const float supply = .12f + .88f * pulse * pulse;
             const float thermal = max(0, a.v - .32f) * (1 - p[15]) * (0.45f + forcing) * 1.8f;
-            const float lift = sky ? (p[12] * forcing * (.95f - .40f * altitude) * .58f + thermal + a.lift * 2) * cap : 0;
+            const float lift = sky ? (p[12] * forcing * (.95f - .40f * altitude) * (.24f + .70f * pulse)
+                + thermal + a.lift * 2) * cap - (a.rain * .55f + p[23] * (1 - forcing) * 3) : 0;
             const float uy = clamp((sky ? lift * yscale : -p[6] * xscale), -.65f, .65f);
             const Cell ny = uy >= 0 ? up : down;
             const float mix = p[9] * .18f;
@@ -62,8 +66,11 @@ void weather_tick() {
             const float ground = clamp(1 - altitude * 9);
             float vapour = transport(&Cell::v);
             vapour += p[8] * (sky ? ground * (.015f + .985f * forcing) :
-                forcing * forcing * p[12]) * p[7];
-            if (sky) vapour += p[21] * clamp(1 - abs(altitude - p[22]) / p[14]) * forcing;
+                forcing * forcing * p[12]) * supply;
+            const float moistHeight = p[22] + (a.layerOffset - .5f) * .18f;
+            if (sky) vapour += p[21] * clamp(1 - abs(altitude - moistHeight) / p[14]) * forcing * supply;
+            const float exchange = p[23] * (.35f + .65f * (1 - forcing)) * (1 + a.rain);
+            vapour -= exchange * max(0, vapour - .16f);
             float localLift = a.lift * .965f;
             for (int j = 0; j < stamps; ++j) {
                 const Brush b = brushes[j];
@@ -99,17 +106,19 @@ void weather_tick() {
             const float melt = ice * (1 - cold) * .035f;
             cloud += melt - freeze;
             ice += freeze - melt;
-            const float drying = max(0, -excess) * p[11];
+            const float cloudBase = .095f + .18f * (1 - p[15]) * (1 - p[20] * .5f);
+            const float warmAir = sky ? clamp((cloudBase - altitude) * 17) : 0;
+            const float drying = max(0, -excess) * p[11] + warmAir * (cloud + ice) * .42f;
             const float lostCloud = min(cloud, drying);
             const float lostIce = min(ice, (drying - lostCloud) * .55f);
             cloud -= lostCloud;
             ice -= lostIce;
             vapour += lostCloud + lostIce;
-            const float precip = sky ? max(0, cloud - .24f) * p[20] * .18f : 0;
+            const float precip = sky ? max(0, cloud - (.24f - .15f * p[20])) * p[20] * .18f : 0;
             const float rainLoss = min(rain, max(0, saturation - vapour) * .07f);
             rain = (rain + precip - rainLoss) * (y == h - 1 ? .68f : 1.0f);
-            next[i] = {clamp(vapour + rainLoss), clamp(cloud - precip), clamp(ice),
-                clamp(rain), clamp(localLift), forcing, {0, 0}};
+            next[i] = {clamp(vapour + rainLoss), clamp((cloud - precip) * (1 - exchange * .8f)),
+                clamp(ice * (1 - exchange * .45f)), clamp(rain), clamp(localLift), forcing, a.phase, a.layerOffset};
         }
     }
     side ^= 1;

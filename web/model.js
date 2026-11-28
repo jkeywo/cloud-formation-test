@@ -19,6 +19,8 @@ export const parameters = {
   upperMoisture: ['Layer moisture', 0, .04, .0005, null, 0, ''],
   moistureHeight: ['Moist layer height', .15, .95, .01, null, .65, ''],
   moistureDepth: ['Moist layer thickness', .025, .18, .005, null, .075, ''],
+  sourceCycle: ['Source cycle (seconds)', 2, 30, 1, 8, 8, ' s'],
+  drying: ['Dry-air exchange', 0, .04, .001, .004, .006, ''],
 };
 
 export function cleanParameters(view, raw) {
@@ -80,17 +82,20 @@ export function initialWorld(size, view, seed) {
 }
 
 export const scenarios = {
-  cumulus: { title: 'Cumulus', moisture: .024, lift: 1.5, cap: .51, stability: .18,
-    gradient: .73, rain: 0, freezing: .9, windSpeed: .05, shear: .04, mixing: .015, upperMoisture: .002, moistureHeight: .32 },
+  cumulus: { title: 'Cumulus', moisture: .025, lift: 2.25, cap: .56, stability: .14,
+    gradient: .75, rain: .04, freezing: .94, windSpeed: .19, shear: .11, mixing: .025, sourceCycle: 7, drying: .010 },
   stratus: { title: 'Stratus', moisture: .013, lift: .23, cap: .25, stability: .94,
-    gradient: .70, rain: 0, freezing: .9, shear: .05, upperMoisture: .014, moistureHeight: .23 },
+    gradient: .70, rain: .02, freezing: .9, shear: .05, upperMoisture: .025, moistureHeight: .24,
+    moistureDepth: .045, sourceCycle: 18, drying: .004 },
   stratocumulus: { title: 'Stratocumulus', moisture: .014, lift: .62, cap: .31, stability: .68,
-    gradient: .72, rain: 0, freezing: .9, windSpeed: .06, shear: .04, upperMoisture: .013, moistureHeight: .28 },
+    gradient: .72, rain: .04, freezing: .9, windSpeed: .16, shear: .09, upperMoisture: .026, moistureHeight: .28,
+    moistureDepth: .055, sourceCycle: 12, drying: .006 },
   storm: { title: 'Cumulonimbus', moisture: .025, lift: 2.75, cap: .90, stability: .04,
-    gradient: .75, rain: .60, freezing: .59, windSpeed: .05, shear: .50, upperMoisture: .009, moistureHeight: .62 },
+    gradient: .75, rain: .72, freezing: .56, windSpeed: .08, shear: .70, upperMoisture: .005, moistureHeight: .70,
+    sourceCycle: 13, drying: .005 },
   cirrus: { title: 'Cirrus', moisture: 0, lift: 0, cap: .99, stability: .92,
-    gradient: .70, rain: 0, freezing: .63, windSpeed: .10, shear: .85, upperMoisture: .035,
-    moistureHeight: .86, moistureDepth: .04, evaporation: .2 },
+    gradient: .70, rain: 0, freezing: .63, windSpeed: .34, shear: 1.4, upperMoisture: .04,
+    moistureHeight: .86, moistureDepth: .035, evaporation: .18, sourceCycle: 10, drying: .007 },
 };
 
 export function weatherWorld(dimensions, sky, seed, scenario) {
@@ -102,6 +107,7 @@ export function weatherWorld(dimensions, sky, seed, scenario) {
       state[i * 8] = initial.state[i * 2];
       state[i * 8 + 1] = initial.state[i * 2 + 1];
       state[i * 8 + 5] = initial.forcing[i];
+      state[i * 8 + 6] = initial.state[i * 2];
     }
     return { state, dimensions };
   }
@@ -110,21 +116,21 @@ export function weatherWorld(dimensions, sky, seed, scenario) {
     const u = (x + .5) / w;
     const v = (z + .5) / d;
     const patch = smoothNoise(seed, u, v, 8, true);
-    const distance = Math.min(Math.abs(u - centre), 1 - Math.abs(u - centre));
-    const stormCore = Math.max(0, 1 - distance * 9) ** 1.5 *
-      (d === 1 ? 1 : Math.max(0, 1 - Math.abs(v - .5) * 4));
+    const stormCore = Math.max(0, 1 - Math.hypot((u - centre) * 5.8, d === 1 ? 0 : (v - .5) * 5.2)) ** 1.2;
+    const thermalCells = smoothNoise(seed ^ 935, u, v, 8, true);
+    const iceStreaks = d === 1 ? patch : smoothNoise(seed ^ 543, u, v * 4 + u * .5, 2, true);
     const forcing = {
       stratus: .79 + .18 * patch,
-      stratocumulus: Math.max(.015, (patch - .43) * 1.65) ** 1.35,
-      cumulus: .02 + .98 * Math.max(0, Math.cos(u * Math.PI * 8 + patch * .45)) ** 5,
+      stratocumulus: Math.max(.02, (patch - .36) * 1.75) ** .95,
+      cumulus: .025 + .975 * Math.min(1, Math.max(0, (thermalCells - .46) * 2.4)) ** 1.85,
       storm: .025 + stormCore * .975,
-      cirrus: .02 + .98 * (Math.max(0, patch - .32) / .68) ** 1.65,
+      cirrus: .01 + .99 * Math.min(1, Math.max(0, (iceStreaks - .44) * 2.5)) ** 1.8,
     }[scenario] ?? .16 + .84 * patch ** 1.45;
     for (let y = 0; y < h; y++) {
       const altitude = 1 - y / (h - 1);
       const i = ((z * h + y) * w + x) * 8;
       let vapour = .15 + patch * .24 + .12 * (1 - altitude);
-      if (scenario === 'storm') vapour += stormCore * .51 * Math.max(0, 1 - altitude * .35);
+      if (scenario === 'storm') vapour += stormCore * .53 * Math.max(0, 1 - altitude * .58);
       if (scenario === 'cirrus') vapour = .12 + .11 * patch +
         .20 * forcing * Math.max(0, 1 - Math.abs(altitude - .86) * 9);
       if (scenario === 'stratus' || scenario === 'stratocumulus') {
@@ -134,6 +140,10 @@ export function weatherWorld(dimensions, sky, seed, scenario) {
       if (!scenario) state[i + 1] = Math.max(0, patch - .50) *
         Math.max(0, 1 - Math.abs(altitude - .43 - .1 * patch) * 7) * 1.3;
       state[i + 5] = Math.min(1, forcing);
+      state[i + 6] = scenario === 'stratus' ? patch * .25 :
+        scenario === 'storm' ? .15 + thermalCells * .32 : thermalCells;
+      state[i + 7] = scenario === 'cirrus' ? .10 + .80 * smoothNoise(seed ^ 257, u, v * 2, 4, true)
+        : scenario === 'stratocumulus' ? .35 + .30 * thermalCells : .5;
     }
   }
   return { state, dimensions };
@@ -142,8 +152,8 @@ export function weatherWorld(dimensions, sky, seed, scenario) {
 export function weatherTick(p, tick, dimensions, sky, stamps) {
   const angle = p.windDirection * Math.PI / 180;
   return Float32Array.of(...dimensions, Number(sky), stamps, p.windSpeed * Math.cos(angle),
-    p.windSpeed * Math.sin(angle), .83 + .17 * Math.sin(tick / 195), p.moisture, p.mixing,
+    p.windSpeed * Math.sin(angle), (tick / (60 * p.sourceCycle)) % 1, p.moisture, p.mixing,
     p.condensation, p.evaporation, sky ? p.lift : p.bandStrength, p.gradient ?? 0, p.moistureDepth ?? .075,
     p.stability ?? 0, p.cap ?? 1, p.temperature ?? 0, p.freezing ?? 1, p.shear ?? 0,
-    p.rain ?? 0, p.upperMoisture ?? 0, p.moistureHeight ?? .65, 0);
+    p.rain ?? 0, p.upperMoisture ?? 0, p.moistureHeight ?? .65, p.drying);
 }

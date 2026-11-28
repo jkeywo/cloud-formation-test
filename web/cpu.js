@@ -19,19 +19,28 @@ vec4 cell(ivec2 p) {
   ivec2 mask = grid - 1;
   return texelFetch(water, ivec2(p.x & mask.x, section ? clamp(p.y, 0, mask.y) : p.y & mask.y), 0);
 }
-void main() {
-  vec2 pos = uv * vec2(grid) - 0.5;
+vec4 sampleField(vec2 pos) {
   ivec2 p = ivec2(floor(pos));
   vec2 f = fract(pos);
-  vec4 state = mix(mix(cell(p), cell(p + ivec2(1,0)), f.x),
+  return mix(mix(cell(p), cell(p + ivec2(1,0)), f.x),
                    mix(cell(p + ivec2(0,1)), cell(p + ivec2(1,1)), f.x), f.y);
-  vec3 sky = mix(vec3(.027,.05,.10), vec3(.09,.19,.28), section ? uv.y : .3);
-  sky = mix(sky,vec3(.18,.40,.50),clamp(state.w * 3.,0.,.65));
-  float alpha = vapour ? smoothstep(.02,.85,state.x) : smoothstep(0.,1.,(state.y + state.z) * opacity);
-  vec3 iceTint = mix(vec3(.91,.97,1.),vec3(.74,.80,1.),clamp(state.z * 4.,0.,1.));
+}
+void main() {
+  vec2 pos = uv * vec2(grid) - 0.5;
+  vec4 state = sampleField(pos);
+  vec3 sky = section ? mix(vec3(.10,.29,.53),vec3(.49,.70,.81),uv.y * uv.y)
+                     : vec3(.038,.107,.17);
+  if (vapour) sky = vec3(.027,.05,.10);
+  sky = mix(sky,vec3(.22,.36,.46),clamp(state.w * 3.,0.,.65));
+  float density = (state.y + state.z) * opacity;
+  vec4 sunward = sampleField(pos - vec2(.8,1.25));
+  float textureDetail = sin(dot(pos,vec2(2.25,1.63))) * sin(dot(pos,vec2(-1.41,2.73)));
+  float lighting = clamp(.70 + 1.8 * (state.y + state.z - sunward.y - sunward.z) + .035 * textureDetail, .25, 1.);
+  float alpha = vapour ? smoothstep(.02,.85,state.x) : 1. - exp(-2.1 * density * (1. + .12 * textureDetail));
+  vec3 iceTint = mix(vec3(1.,.98,.95),vec3(.86,.92,1.),clamp(state.z * 5.,0.,1.));
   vec3 colour = vapour ? mix(vec3(.08,.25,.35),vec3(.41,.97,.80),alpha)
-                       : mix(vec3(.23,.43,.56),iceTint,sqrt(alpha));
-  pixel = vec4(mix(sky,colour,clamp(sqrt(alpha),0.,1.)),1.);
+                       : mix(vec3(.45,.54,.67),iceTint,lighting);
+  pixel = vec4(mix(sky,colour,vapour ? sqrt(alpha) : alpha),1.);
 }`;
 
 export async function loadCpu() {

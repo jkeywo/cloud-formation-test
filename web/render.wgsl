@@ -26,18 +26,26 @@ fn cell(p: vec2i) -> vec4f {
     let y = select(p.y & mask.y, clamp(p.y, 0, mask.y), display.grid.w != 0);
     return field[u32(y * grid.x + (p.x & mask.x))];
 }
-@fragment fn fragment(input: Vertex) -> @location(0) vec4f {
-    let pos = input.uv * vec2f(dimensions()) - 0.5;
+fn sampleField(pos: vec2f) -> vec4f {
     let p = vec2i(floor(pos));
     let f = fract(pos);
-    let water = mix(mix(cell(p), cell(p + vec2i(1,0)), f.x),
+    return mix(mix(cell(p), cell(p + vec2i(1,0)), f.x),
                     mix(cell(p + vec2i(0,1)), cell(p + vec2i(1,1)), f.x), f.y);
-    let sky = mix(vec3f(.027,.05,.10), vec3f(.09,.19,.28), select(.3, input.uv.y, display.grid.w != 0));
-    let rainSky = mix(sky, vec3f(.18,.40,.50), clamp(water.w * 3, 0, .65));
-    let alpha = select(smoothstep(0.,1.,(water.y + water.z) * display.opacity),
-                      smoothstep(.02,.85,water.x), display.vapour != 0);
-    let iceTint = mix(vec3f(.91,.97,1.),vec3f(.74,.80,1.),clamp(water.z * 4, 0, 1));
-    let colour = select(mix(vec3f(.23,.43,.56),iceTint,sqrt(alpha)),
-                       mix(vec3f(.08,.25,.35),vec3f(.41,.97,.80),alpha), display.vapour != 0);
-    return vec4f(mix(rainSky,colour,sqrt(alpha)),1.);
+}
+@fragment fn fragment(input: Vertex) -> @location(0) vec4f {
+    let pos = input.uv * vec2f(dimensions()) - 0.5;
+    let water = sampleField(pos);
+    let vapour = display.vapour != 0;
+    let daylight = mix(vec3f(.10,.29,.53),vec3f(.49,.70,.81),input.uv.y * input.uv.y);
+    let sky = select(select(vec3f(.038,.107,.17), daylight, display.grid.w != 0),vec3f(.027,.05,.10),vapour);
+    let rainSky = mix(sky, vec3f(.22,.36,.46), clamp(water.w * 3, 0, .65));
+    let density = (water.y + water.z) * display.opacity;
+    let sunward = sampleField(pos - vec2f(.8,1.25));
+    let textureDetail = sin(dot(pos,vec2f(2.25,1.63))) * sin(dot(pos,vec2f(-1.41,2.73)));
+    let lighting = clamp(.70 + 1.8 * (water.y + water.z - sunward.y - sunward.z) + .035 * textureDetail, .25, 1.);
+    let alpha = select(1. - exp(-2.1 * density * (1. + .12 * textureDetail)), smoothstep(.02,.85,water.x), vapour);
+    let iceTint = mix(vec3f(1.,.98,.95),vec3f(.86,.92,1.),clamp(water.z * 5, 0, 1));
+    let colour = select(mix(vec3f(.45,.54,.67),iceTint,lighting),
+                       mix(vec3f(.08,.25,.35),vec3f(.41,.97,.80),alpha), vapour);
+    return vec4f(mix(rainSky,colour,select(alpha,sqrt(alpha),vapour)),1.);
 }

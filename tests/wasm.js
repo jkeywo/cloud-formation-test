@@ -59,7 +59,8 @@ if (process.env.WEATHER_METRICS) console.log(results);
 assert.ok(results.stratus.sheet >= 110 && results.stratus.highest < .42, 'Stratus forms a low sheet');
 assert.ok(results.stratocumulus.sheet < results.stratus.sheet * .87 && results.stratocumulus.low > 30,
   'Stratocumulus forms a broken deck');
-assert.ok(results.cumulus.sheet < 100 && results.cumulus.highest > .35 && results.cumulus.coverage > 20,
+assert.ok(results.cumulus.sheet < 100 && results.cumulus.highest > .35 && results.cumulus.lowest > .14 &&
+  results.cumulus.coverage > 20,
   'Cumulus rises in separated puffs');
 assert.ok(results.storm.highest > .7 && results.storm.low > 10 && results.storm.ice > 1 && results.storm.rain > 1,
   'Storm grows through the column and produces ice and rain');
@@ -90,4 +91,18 @@ function centreOfPaint(shear, row) {
 const upperShift = centreOfPaint(1.2, 23) - centreOfPaint(0, 23);
 const lowerShift = centreOfPaint(1.2, 92) - centreOfPaint(0, 92);
 assert.ok(upperShift > lowerShift + 10, 'Shear moves upper moisture downstream faster');
+const volume = [64, 32, 64];
+const initialDeck = simulate(volume, true, 1, 'stratocumulus', 220);
+const laterDeck = simulate(volume, true, 1, 'stratocumulus', 440);
+let formed = 0, cleared = 0;
+for (let i = 0; i < initialDeck.length; i += 8) {
+  if (initialDeck[i + 1] < .035 && laterDeck[i + 1] > .065) formed++;
+  if (initialDeck[i + 1] > .065 && laterDeck[i + 1] < .035) cleared++;
+}
+assert.ok(formed > 30 && cleared > 30, 'The shared deck grows and clears in different places over a cycle');
+const atmosphere = { moisture: 0, upperMoisture: 0 };
+const retained = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: 0 });
+const exhausted = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: .035 });
+const totalWater = state => state.reduce((total, value, index) => total + (index % 8 < 4 ? value : 0), 0);
+assert.ok(totalWater(exhausted) < totalWater(retained) * .75, 'Dry-air exchange removes water without replenishment');
 console.log('Wasm weather rules, scenario shapes, and seed repeatability passed.');
