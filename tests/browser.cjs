@@ -10,6 +10,7 @@ const volumeTest = process.argv.includes('--volume');
 const volumeTouch = process.argv.includes('--volume-touch');
 const volumeParity = process.argv.includes('--volume-parity');
 const scenarioPreview = process.argv.includes('--scenario-preview');
+const cumulusPreview = process.argv.includes('--cumulus-preview');
 const root = resolve(__dirname, '../build/site');
 const prefix = '/cloud-formation-test/';
 const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
@@ -127,6 +128,19 @@ async function previewScenarios(page) {
     await selectScenario(page, scenario);
     await page.waitForFunction(() => cloudFormationTest.settings().tick >= 270);
     await page.screenshot({ path: 'artifacts/weather-' + scenario + '.png' });
+  }
+}
+
+async function previewCumulus(page) {
+  await page.locator('#pause').click();
+  for (const seed of [1, 7, 42]) {
+    await page.locator('#seed').fill(String(seed));
+    await page.locator('#seed').press('Tab');
+    await selectScenario(page, 'cumulus');
+    for (const tick of [360, 600]) {
+      await page.waitForFunction(target => cloudFormationTest.settings().tick >= target, tick);
+      await page.locator('#viewport').screenshot({ path: `artifacts/cumulus-${seed}-${tick}.png` });
+    }
   }
 }
 
@@ -253,7 +267,7 @@ async function gpu(page, shared = false) {
   if (!shared) await page.locator('#size').selectOption('256');
   for (const view of shared ? ['section'] : ['satellite', 'section']) {
     await page.locator('#' + view).click();
-    if (view === 'section') await selectScenario(page, 'storm');
+    if (view === 'section') await selectScenario(page, shared ? 'cumulus' : 'storm');
     await page.evaluate(() => { window.cpuFixtures = []; });
     for (const backend of ['cpu', 'gpu']) {
       await page.locator('#backend').selectOption(backend);
@@ -387,15 +401,16 @@ async function main() {
     if (volumeTest && gpuTest) await page.addInitScript(() => {
       localStorage.setItem('cloud-formation-test.settings.v1', '{"backend":"gpu"}');
     });
-    await open(page, (volumeTest || volumeTouch || volumeParity || scenarioPreview) ? url : url + '?volume=0');
+    await open(page, (volumeTest || volumeTouch || volumeParity || scenarioPreview || cumulusPreview) ? url : url + '?volume=0');
     if (volumeTest && gpuTest) await page.waitForFunction(() => cloudFormationTest.settings().activeBackend === 'gpu');
     if (volumeTouch) await rotateVolume(page);
-    await (scenarioPreview ? previewScenarios(page) : volumeTouch ? checkBrush(page, true, true) : volumeTest ? volume(page)
+    await (cumulusPreview ? previewCumulus(page) : scenarioPreview ? previewScenarios(page)
+      : volumeTouch ? checkBrush(page, true, true) : volumeTest ? volume(page)
       : gpuTest ? gpu(page, volumeParity) : cpu(page));
     const release = await (await fetch(new URL('release.json', url))).json();
     assert.ok(assets.length > 3 && assets.every(asset => asset.startsWith(`${url}assets/${release.release}/`)));
     assert.deepEqual(errors, []);
-    if (!gpuTest && !volumeTest && !volumeTouch && !scenarioPreview) {
+    if (!gpuTest && !volumeTest && !volumeTouch && !scenarioPreview && !cumulusPreview) {
       const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true,
         isMobile: browserType === chromium });
       await touch.addInitScript(() => {

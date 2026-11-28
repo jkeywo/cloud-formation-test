@@ -9,6 +9,22 @@ struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
     return Vertex(vec4f(p * 2 - 1, 0, 1), vec2f(p.x, 1 - p.y));
 }
 
+fn cloudGrain(cell: vec3f) -> f32 {
+    var p = fract(cell * vec3f(.1031,.11369,.13787));
+    p += vec3f(dot(p,p.yzx + 19.19));
+    return fract((p.x + p.y) * p.z);
+}
+fn cloudDetail(position: vec3f) -> f32 {
+    var cell = floor(position);
+    let f = smoothstep(vec3f(0),vec3f(1),fract(position));
+    let near = mix(mix(cloudGrain(cell),cloudGrain(cell + vec3f(1,0,0)),f.x),
+        mix(cloudGrain(cell + vec3f(0,1,0)),cloudGrain(cell + vec3f(1,1,0)),f.x),f.y);
+    cell.z += 1.;
+    let far = mix(mix(cloudGrain(cell),cloudGrain(cell + vec3f(1,0,0)),f.x),
+        mix(cloudGrain(cell + vec3f(0,1,0)),cloudGrain(cell + vec3f(1,1,0)),f.x),f.y);
+    return mix(near,far,f.z);
+}
+
 @fragment fn fragment(input: Vertex) -> @location(0) vec4f {
     let screen = vec2f(input.uv.x * 2 - 1, 1 - input.uv.y * 2);
     let direction = -camera.eye.xyz;
@@ -38,13 +54,25 @@ struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
             tex.y = 1 - tex.y;
             let water = textureSampleLevel(volume,interpolator,tex,0);
             let vapour = camera.flags.x > .5;
-            let density = select(water.y + water.z + water.w * .20, max(0,water.x - .24) * .45, vapour);
+            var density = select(water.y + water.z, max(0,water.x - .24) * .45, vapour);
+            if (!vapour) {
+                if (density > .012) {
+                    let grain = cloudDetail(tex * vec3f(42,22,42));
+                    let edge = 1 - smoothstep(.045,.19,density);
+                    let shaped = max(0,density - .010 - edge * .038 * grain);
+                    density = pow(shaped,.78) * 1.75;
+                } else { density = 0; }
+                density += water.w * .20;
+            }
             if (density < .006) { continue; }
-            let lit = textureSampleLevel(volume,interpolator,tex + vec3f(-.042,-.065,-.034),0);
-            let light = clamp(.66 + 2.2 * ((water.y + water.z) - (lit.y + lit.z)),.19,1);
-            var colour = mix(vec3f(.35,.46,.60),mix(vec3f(1,.98,.95),vec3f(.80,.89,1),clamp(water.z * 5,0,1)),light);
+            let sunStep = vec3f(-.042,-.065,-.034);
+            let lit = textureSampleLevel(volume,interpolator,tex + sunStep,0);
+            let farther = textureSampleLevel(volume,interpolator,tex + sunStep * 2.8,0);
+            let shadow = lit.y + lit.z + .65 * (farther.y + farther.z);
+            let light = .29 + .71 * exp(-2.4 * shadow);
+            var colour = mix(vec3f(.39,.48,.60),mix(vec3f(1,.98,.95),vec3f(.80,.89,1),clamp(water.z * 5,0,1)),light);
             if (vapour) { colour = vec3f(.30,.87,.72); }
-            let alpha = 1 - exp(-density * camera.eye.w * stepSize * 5);
+            let alpha = 1 - exp(-density * camera.eye.w * stepSize * select(10.,5.,vapour));
             cloud += (1 - cloud.a) * vec4f(colour * alpha, alpha);
             if (cloud.a > .985) { break; }
         }

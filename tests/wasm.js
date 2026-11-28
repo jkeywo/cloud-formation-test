@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { initialWorld, cleanParameters, scenarioParameters, weatherTick, weatherWorld, scenarios } from '../web/model.js';
+import { initialWorld, cleanParameters, scenarioParameters, weatherParameterCount, weatherTick, weatherWorld, scenarios } from '../web/model.js';
 
 const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]));
 const wasm = instance.exports;
-function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before) {
+function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, after) {
   const initial = weatherWorld(dimensions, sky, seed, scenario);
   const recipe = scenario ? scenarioParameters(scenario, dimensions[2] > 1) : {};
   const p = cleanParameters(sky ? 'section' : 'satellite', { ...recipe, ...change });
@@ -12,13 +12,14 @@ function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before) {
     return new Float32Array(wasm.memory.buffer, wasm.weather_state(), initial.state.length);
   }
   state().set(initial.state);
-  const config = new Float32Array(wasm.memory.buffer, wasm.weather_parameters(), 24);
+  const config = new Float32Array(wasm.memory.buffer, wasm.weather_parameters(), weatherParameterCount);
   const input = new Float32Array(wasm.memory.buffer, wasm.weather_brushes(), 128 * 8);
   for (let i = 0; i < ticks; i++) {
     const brush = before?.(i) ?? [];
     input.set(brush);
-    config.set(weatherTick(p, i, dimensions, sky, brush.length / 8));
+    config.set(weatherTick(p, i, dimensions, sky, brush.length / 8, seed));
     wasm.weather_tick();
+    if (after) after(i + 1, state());
   }
   return state().slice();
 }
@@ -112,11 +113,73 @@ assert.ok(readCell(firstHeat, 8, 15, 8, 4) > 0 && readCell(firstHeat, 8, 14, 8, 
   'Solar heat enters at the ground');
 const rising = simulate(volume, true, 1, '', 100, sunny);
 assert.ok(readCell(rising, 8, 12, 8, 4) > .01, 'Buoyancy carries solar heat upwards');
-for (const [scenario, channel] of [['cumulus', 1], ['cirrus', 2]]) {
-  const state = simulate([64, 32, 64], true, 1, scenario, 350);
-  assert.ok(state.some((value, i) => i % 8 === channel && value > .035 &&
-    (i >> 3) % 64 >= 4 && (i >> 3) % 64 < 60), `${scenario} develops cloud away from the boundary`);
+const sharedGrid = [64, 32, 64];
+function cloudShape(state, [w, h, d]) {
+  const plane = w * h;
+  const cloudy = Uint8Array.from({ length: plane * d }, (_, cell) => Number(state[cell * 8 + 1] >= .035));
+  const visited = new Uint8Array(cloudy.length);
+  let total = 0, nearEdge = 0, puffs = 0;
+  for (let i = 0; i < cloudy.length; i++) {
+    if (!cloudy[i] || visited[i]) continue;
+    const queue = [i];
+    visited[i] = 1;
+    let margin = w, base = h, top = 0;
+    let minX = w, maxX = 0, minZ = d, maxZ = 0;
+    for (let j = 0; j < queue.length; j++) {
+      const cell = queue[j], x = cell % w, y = Math.floor(cell / w) % h, z = Math.floor(cell / plane);
+      const edge = Math.min(x, w - 1 - x, z, d - 1 - z);
+      total++;
+      if (edge < 4) nearEdge++;
+      margin = Math.min(margin, edge);
+      base = Math.min(base, h - 1 - y);
+      top = Math.max(top, h - 1 - y);
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+      for (const neighbour of [
+        x > 0 ? cell - 1 : -1, x < w - 1 ? cell + 1 : -1,
+        y > 0 ? cell - w : -1, y < h - 1 ? cell + w : -1,
+        z > 0 ? cell - plane : -1, z < d - 1 ? cell + plane : -1,
+      ]) {
+        if (!cloudy[neighbour] || visited[neighbour]) continue;
+        visited[neighbour] = 1;
+        queue.push(neighbour);
+      }
+    }
+    const height = top - base + 1;
+    const width = Math.max(maxX - minX + 1, maxZ - minZ + 1);
+    if (queue.length >= 100 && margin >= 3 && base >= 5 && height >= 5 && width <= 3 * height) puffs++;
+  }
+  return { cloudy, total, nearEdge, puffs };
 }
+
+for (const seed of [1, 7, 42]) {
+  const shapes = [];
+  simulate(sharedGrid, true, seed, 'cumulus', 600, {}, undefined, (tick, state) => {
+    if (tick === 360 || tick === 600) shapes.push(cloudShape(state, sharedGrid));
+  });
+  for (const { total, nearEdge, puffs } of shapes) {
+    assert.ok(puffs >= 2, `Seed ${seed} should have at least two separate, elevated 3D puffs, got ${puffs}`);
+    assert.ok(nearEdge / total < .15, `Seed ${seed} must grow inland clouds rather than an inlet bank`);
+  }
+  const [earlier, later] = shapes;
+  let formed = 0, cleared = 0;
+  for (let i = 0; i < earlier.cloudy.length; i++) {
+    if (later.cloudy[i] && !earlier.cloudy[i]) formed++;
+    if (earlier.cloudy[i] && !later.cloudy[i]) cleared++;
+  }
+  assert.ok(formed > later.total * .15 && cleared > earlier.total * .15,
+    `Seed ${seed} should develop and clear cloud over time`);
+}
+const uniformHeating = cloudShape(simulate(sharedGrid, true, 1, 'cumulus', 360, {
+  thermalVariation: 0,
+}), sharedGrid);
+assert.equal(uniformHeating.puffs, 0, 'The same atmosphere with uniform heating forms an inlet bank');
+assert.ok(uniformHeating.nearEdge / uniformHeating.total > .5, 'The uniform-heating bank hugs the boundaries');
+const cirrus = simulate(sharedGrid, true, 1, 'cirrus', 350);
+assert.ok(cirrus.some((value, i) => i % 8 === 2 && value > .035 &&
+  (i >> 3) % 64 >= 4 && (i >> 3) % 64 < 60), 'Cirrus develops ice cloud away from the boundary');
 const atmosphere = { moisture: 0, upperMoisture: 0 };
 const retained = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: 0 });
 const exhausted = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: .035 });

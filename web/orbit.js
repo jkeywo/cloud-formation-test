@@ -75,6 +75,22 @@ out vec4 pixel;
 uniform sampler3D volume;
 uniform vec4 pose[4];
 
+float cloudGrain(vec3 cell) {
+  vec3 p = fract(cell * vec3(.1031,.11369,.13787));
+  p += dot(p,p.yzx + 19.19);
+  return fract((p.x + p.y) * p.z);
+}
+float cloudDetail(vec3 position) {
+  vec3 cell = floor(position);
+  vec3 f = smoothstep(vec3(0.),vec3(1.),fract(position));
+  float near = mix(mix(cloudGrain(cell),cloudGrain(cell + vec3(1,0,0)),f.x),
+    mix(cloudGrain(cell + vec3(0,1,0)),cloudGrain(cell + vec3(1,1,0)),f.x),f.y);
+  cell.z += 1.;
+  float far = mix(mix(cloudGrain(cell),cloudGrain(cell + vec3(1,0,0)),f.x),
+    mix(cloudGrain(cell + vec3(0,1,0)),cloudGrain(cell + vec3(1,1,0)),f.x),f.y);
+  return mix(near,far,f.z);
+}
+
 void main() {
   vec2 screen = vec2(uv.x * 2. - 1., 1. - uv.y * 2.);
   vec3 direction = -pose[0].xyz;
@@ -102,13 +118,23 @@ void main() {
       tex.y = 1. - tex.y;
       vec4 water = texture(volume,tex);
       bool vapour = pose[3].x > .5;
-      float density = vapour ? max(0.,water.x - .24) * .45 : water.y + water.z + water.w * .20;
+      float density = vapour ? max(0.,water.x - .24) * .45 : water.y + water.z;
+      if (!vapour && density > .012) {
+        float grain = cloudDetail(tex * vec3(42.,22.,42.));
+        float edge = 1. - smoothstep(.045,.19,density);
+        float shaped = max(0.,density - .010 - edge * .038 * grain);
+        density = pow(shaped,.78) * 1.75;
+      } else if (!vapour) density = 0.;
+      if (!vapour) density += water.w * .20;
       if (density < .006) continue;
-      vec4 lit = texture(volume,tex + vec3(-.042,-.065,-.034));
-      float light = clamp(.66 + 2.2 * ((water.y + water.z) - (lit.y + lit.z)),.19,1.);
-      vec3 colour = mix(vec3(.35,.46,.60),mix(vec3(1.,.98,.95),vec3(.80,.89,1.),clamp(water.z * 5.,0.,1.)),light);
+      vec3 sunStep = vec3(-.042,-.065,-.034);
+      vec4 lit = texture(volume,tex + sunStep);
+      vec4 farther = texture(volume,tex + sunStep * 2.8);
+      float shadow = lit.y + lit.z + .65 * (farther.y + farther.z);
+      float light = .29 + .71 * exp(-2.4 * shadow);
+      vec3 colour = mix(vec3(.39,.48,.60),mix(vec3(1.,.98,.95),vec3(.80,.89,1.),clamp(water.z * 5.,0.,1.)),light);
       if (vapour) colour = vec3(.30,.87,.72);
-      float alpha = 1. - exp(-density * pose[0].w * stepSize * 5.);
+      float alpha = 1. - exp(-density * pose[0].w * stepSize * (vapour ? 5. : 10.));
       cloud += (1. - cloud.a) * vec4(colour * alpha, alpha);
       if (cloud.a > .985) break;
     }

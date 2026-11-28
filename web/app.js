@@ -185,9 +185,10 @@ function buildControls() {
     [volume ? 'Boundary flow' : 'Transport', ['windDirection', 'windSpeed', ...(sky ? ['shear'] : [])]],
     ['Formation', sky ? ['moisture', ...(!volume ? ['lift'] : []), 'stability', 'cap', 'temperature', 'freezing',
       'upperMoisture', 'moistureHeight', 'rain'] : ['moisture', 'bandStrength']],
-    ...(volume ? [['Surface energy', ['lift']]] : []),
+    ...(volume ? [['Surface energy', ['lift', 'thermalVariation']]] : []),
     ['Inputs and sinks', ['sourceCycle', 'drying']],
-    ['Advanced', ['mixing', 'gradient', 'moistureDepth', 'condensation', 'evaporation']
+    ['Advanced', ['mixing', 'gradient', 'moistureDepth', 'condensation', 'evaporation',
+      ...(volume ? ['moistureFalloff', 'convectionFeedback'] : [])]
       .filter(name => Object.hasOwn(preset(), name))],
     ['Appearance', ['opacity']],
   ]) {
@@ -371,7 +372,7 @@ function draw(count) {
     const batch = brushBatch(current, used, true);
     used += batch.used;
     return { values: weatherTick(p, current.tick + index, current.dimensions, activeView() === 'section',
-      batch.brush.length / 8), brush: batch.brush };
+      batch.brush.length / 8, settings.seed), brush: batch.brush };
   });
   const section = view === 'section';
   const slice = tools.slice(depth);

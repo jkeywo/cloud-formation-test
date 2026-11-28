@@ -1,4 +1,5 @@
 export const views = ['satellite', 'section'];
+export const weatherParameterCount = 28;
 export const parameters = {
   windDirection: ['Wind direction', 0, 360, 1, 18, 4, '°'],
   windSpeed: ['Wind speed', 0, 2, .01, .48, .28, ''],
@@ -21,6 +22,9 @@ export const parameters = {
   moistureDepth: ['Moist layer thickness', .025, .18, .005, null, .075, ''],
   sourceCycle: ['Source cycle (seconds)', 2, 30, 1, 8, 8, ' s'],
   drying: ['Dry-air exchange', 0, .04, .001, .004, .006, ''],
+  thermalVariation: ['Ground heating variation', 0, 1, .05, null, 0, ''],
+  moistureFalloff: ['Inflow moisture falloff', .6, 2, .05, null, .6, ''],
+  convectionFeedback: ['Moist convection feedback', 0, 1, .05, null, 0, ''],
 };
 
 export function cleanParameters(view, raw) {
@@ -102,7 +106,9 @@ export function scenarioParameters(name, volume) {
   const recipe = scenarios[name];
   if (!volume) return recipe;
   const boundary = {
-    cumulus: { upperMoisture: .025, moistureHeight: .29, moistureDepth: .09, drying: .006 },
+    cumulus: { moisture: .0225, upperMoisture: .005, moistureHeight: .15, moistureDepth: .08, drying: .002,
+      lift: 2.8, thermalVariation: 1, sourceCycle: 7, windSpeed: 1.05, shear: .04,
+      cap: .56, temperature: -.05, opacity: 3.5, moistureFalloff: 1.30, convectionFeedback: 1, evaporation: .20 },
     stratocumulus: { upperMoisture: .033, moistureDepth: .075 },
   };
   return { ...recipe, windSpeed: Math.max(.72, recipe.windSpeed ?? .72), ...boundary[name] };
@@ -168,11 +174,12 @@ export function weatherWorld(dimensions, sky, seed, scenario) {
   return { state, dimensions };
 }
 
-export function weatherTick(p, tick, dimensions, sky, stamps) {
+export function weatherTick(p, tick, dimensions, sky, stamps, seed = 1) {
   const angle = p.windDirection * Math.PI / 180;
   return Float32Array.of(...dimensions, Number(sky), stamps, p.windSpeed * Math.cos(angle),
     p.windSpeed * Math.sin(angle), (tick / (60 * p.sourceCycle)) % 1, p.moisture, p.mixing,
     p.condensation, p.evaporation, sky ? p.lift : p.bandStrength, p.gradient ?? 0, p.moistureDepth ?? .075,
     p.stability ?? 0, p.cap ?? 1, p.temperature ?? 0, p.freezing ?? 1, p.shear ?? 0,
-    p.rain ?? 0, p.upperMoisture ?? 0, p.moistureHeight ?? .65, p.drying);
+    p.rain ?? 0, p.upperMoisture ?? 0, p.moistureHeight ?? .65, p.drying,
+    p.thermalVariation ?? 0, (seed ^ (seed >>> 24)) & 0xffffff, p.moistureFalloff ?? .6, p.convectionFeedback ?? 0);
 }

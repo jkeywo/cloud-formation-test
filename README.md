@@ -28,7 +28,7 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 
 | Scenario | Try adjusting |
 | --- | --- |
-| Cumulus | Reduce stability or pin lift under a moisture patch to build taller puffs. |
+| Cumulus | The 3D preset brings moist air in low. Seeded surface heating creates thermals that peak at different times. Adjust **Ground heating variation** to compare local thermals with broad heating. **Moist convection feedback** controls cooling in rising air and the heat exchange from condensation and evaporation. |
 | Stratus | Raise stability and lower the cap to keep a broad moist layer shallow. |
 | Stratocumulus | Adjust the thickness and moisture of the layer to open or close gaps in the deck. |
 | Cumulonimbus | Feed a deep column with moisture and lift, then vary rain formation and upper wind shear. |

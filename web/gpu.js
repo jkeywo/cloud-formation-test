@@ -1,3 +1,5 @@
+import { weatherParameterCount } from './model.js';
+
 export async function createGpu(canvas, onLost) {
   if (!navigator.gpu) throw new Error('WebGPU requires a supported browser on HTTPS or localhost.');
   const adapter = await navigator.gpu.requestAdapter();
@@ -41,7 +43,7 @@ export async function createGpu(canvas, onLost) {
 
 function gpuWorlds(device, context, { compute, render, project, pack, orbit }, timing) {
   const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const uniforms = Array.from({ length: 4 }, () => uniform(96));
+  const uniforms = Array.from({ length: 4 }, () => uniform(4 * weatherParameterCount));
   const inputs = Array.from({ length: 4 }, () => device.createBuffer({
     size: 128 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   }));
