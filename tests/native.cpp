@@ -1,0 +1,78 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+
+extern "C" void* weather_state();
+extern "C" void* weather_parameters();
+extern "C" void* weather_brushes();
+extern "C" void weather_tick();
+extern "C" const float* weather_projection(int, int, int, int, int);
+
+namespace {
+constexpr int width = 8, height = 8, depth = 4;
+constexpr int stride = 8;
+
+void check(bool condition, const char* message) {
+    if (!condition) {
+        std::cerr << message << '\n';
+        std::exit(EXIT_FAILURE);
+    }
+}
+
+float* cell(int x, int y, int z = 0) {
+    return static_cast<float*>(weather_state()) + ((z * height + y) * width + x) * stride;
+}
+
+float* reset(int layers, bool sky) {
+    std::fill_n(cell(0, 0), width * height * layers * stride, 0.0f);
+    auto* p = static_cast<float*>(weather_parameters());
+    std::fill_n(p, 24, 0.0f);
+    p[0] = width;
+    p[1] = height;
+    p[2] = layers;
+    p[3] = sky;
+    p[14] = .075f;
+    p[15] = 1;
+    p[16] = .98f;
+    p[18] = .6f;
+    return p;
+}
+}
+
+int main() {
+    auto* p = reset(1, false);
+    cell(0, 0)[0] = .5f;
+    p[5] = -1;
+    p[6] = -1;
+    auto* previous = cell(0, 0);
+    weather_tick();
+    check(previous[0] == .5f && cell(0, 0) != previous, "A tick reads the previous state");
+    check(cell(7, 0)[0] > 0 && cell(0, 7)[0] > 0, "Flat Satellite wraps both axes");
+
+    p = reset(depth, true);
+    cell(0, 0)[1] = .5f;
+    cell(2, 2)[3] = .8f;
+    p[6] = -1;
+    weather_tick();
+    check(cell(0, 0, depth - 1)[1] > 0 && cell(0, height - 1)[1] == 0,
+          "The volume wraps horizontally and clamps altitude");
+    check(cell(0, 0)[2] > 0, "Liquid freezes in a cold cell");
+    check(cell(2, 3)[3] > cell(2, 2)[3], "Rain falls into the cell below");
+    const float* image = weather_projection(width, height, depth, 0, 0);
+    check(image[2 * 4 + 3] == cell(2, 3)[3], "Satellite projects rain across altitude");
+
+    p = reset(1, true);
+    p[4] = 1;
+    p[10] = 1;
+    p[13] = 1;
+    const float stamp[] = {.4375f, .1875f, .5f, .1f, .15f, 1, 0, 0};
+    std::copy_n(stamp, 8, static_cast<float*>(weather_brushes()));
+    weather_tick();
+    check(cell(3, 1)[2] > .5f && cell(0, 1)[0] == 0, "Moisture condenses only within the brush footprint");
+    p[11] = 1;
+    static_cast<float*>(weather_brushes())[6] = 1;
+    const float ice = cell(3, 1)[2];
+    weather_tick();
+    check(cell(3, 1)[2] < ice, "Dry air erodes an ice cloud");
+}

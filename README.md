@@ -1,0 +1,71 @@
+# Cloud Formation Lab
+
+A browser lab for cloud formation cellular automata, following the CPU/GPU workflow of [Boids-test](https://github.com/jkeywo/boids-test). Paint moisture, dry air or lift into the atmosphere and watch patches, decks, storm towers and ice clouds evolve. The model uses qualitative rules for experimentation.
+
+## Run locally
+
+Install Python 3, Node.js, and Emscripten 4.0.23. Activate the SDK, install it in `.tools/emsdk`, or pass `--sdk PATH` to use an existing SDK checkout.
+
+```sh
+python tools/build.py --test
+python -m http.server 8080 --directory build/site
+```
+
+Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU requires a compatible browser and driver on HTTPS or localhost.
+
+## Controls
+
+- Choose **Satellite** or **Cross-section** and a CPU or GPU backend. Each backend resumes its previous atmosphere. Changing the seed rebuilds the worlds.
+- The views share a **64 × 64 × 32** atmosphere. Satellite shows a top-down projection and paints at the selected altitude. Cross-section displays and paints on the selected depth slice. Brush depth controls how far the effect reaches off that plane. Add `?volume=0` to the URL to use the independent 2D worlds and their original grid sizes. In that mode, Satellite supports moisture and dry-air brushes and moisture pins.
+- Drag on the canvas to add **Moisture**, **Dry air**, or an **Updraft**. Set brush size and strength before painting. **Pin source** places a steady moisture or lift source on the next tap. Choose a source from the list to move or delete it.
+- **Pause** freezes the simulation. Faint brush marks show pending input. **Step** applies pending input as it advances the simulation. A long queue can span multiple ticks. **Restart** rebuilds the active world from its seed, clears brushes and pins, and keeps the pause state.
+- **Cloud water** displays liquid clouds, lavender ice, and rain in blue below the cloud base. **Vapour** displays humidity. Wind direction 0° moves right. In the overhead view, 90° moves towards the bottom of the map. Vertical wind shear changes the east–west wind with altitude.
+- The six numbered slots autosave parameters and brush settings. **Load scenario** applies its atmospheric conditions to the active slot and restarts the scene. **Reset preset** restores defaults for the active slot. Source positions are session state and are cleared by restart or reload.
+
+## Cloud scenarios
+
+| Scenario | Try adjusting |
+| --- | --- |
+| Cumulus | Reduce stability or pin lift under a moisture patch to build taller puffs. |
+| Stratus | Raise stability and lower the cap to keep a broad moist layer shallow. |
+| Stratocumulus | Adjust the thickness and moisture of the layer to open or close gaps in the deck. |
+| Cumulonimbus | Feed a deep column with moisture and lift, then vary rain formation and upper wind shear. |
+| Cirrus | Move the moist layer above the freezing height and change the shear to stretch the ice cloud. |
+
+The automaton transports vapour, droplets, ice, and rain using nearby cells. Temperature and altitude affect saturation and freezing. Stability and the adjustable cap limit rising air. Rain falls and can evaporate in dry air. The horizontal axes wrap and the upper and lower atmospheric boundaries clamp.
+
+## Tests and diagnostics
+
+```sh
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native --config Release
+ctest --test-dir build/native -C Release --output-on-failure
+npm ci
+npx playwright install chromium
+npm run test:browser
+npm run test:gpu
+```
+
+Browser checks serve the production build under `/cloud-formation-test/` and write screenshots to `artifacts/`. GPU checks compare every cell in both views after one and 60 ticks. Set `GPU_SOFTWARE=1` for Chromium's software adapter or `BROWSER_CHANNEL=chrome` for installed Chrome. For a Firefox CPU check, install Firefox through Playwright and set `BROWSER_ENGINE=firefox`.
+
+Run `node tests/browser.cjs --volume-touch` to test touch painting, pin editing, and view switching with a mobile Chromium viewport and injected touch input. Run `node tests/browser.cjs --gpu --volume-parity` to compare every field in the 3D volume on CPU and GPU.
+
+### Shared-volume performance
+
+The 60-second Cumulonimbus check used four pinned sources, a 1320 × 880 viewport, Chrome 158 on Windows, and an Intel Core Ultra 9 275HX. The target was at least 30 FPS and 30 ticks/s on each backend. CPU measured **60.0 FPS / 60.0 ticks/s** and WebGPU measured **60.0 FPS / 60.0 ticks/s**. The p95 frame interval was 19.2 ms on CPU and 19.9 ms on WebGPU. Reproduce with `node tests/browser.cjs --volume` and `node tests/browser.cjs --volume --gpu`, with `BROWSER_CHANNEL=chrome` for the installed browser.
+
+Use the browser console to inspect settings and run a sustained benchmark:
+
+```js
+cloudFormationTest.settings()
+cloudFormationTest.setParameter('windSpeed', 0.75)
+cloudFormationTest.startBenchmark()
+// After sampling the selected scenario, for example for 60 seconds:
+cloudFormationTest.stopBenchmark()
+```
+
+The report includes achieved simulation Hz, mean FPS, and p50/p95/p99 frame intervals. When the adapter exposes timestamp queries it also reports mean GPU compute and rendering times. GPU frame counters use completed submissions. Software-adapter results are functional checks. Use a hardware-backed browser for throughput measurements. `await cloudFormationTest.snapshot()` returns metadata and interleaved vapour and total cloud. Pass `{ full: true }` to inspect the full cell records. Each record contains vapour, liquid cloud, ice, rain, local lift, seeded forcing, and two reserved fields. GPU snapshots use explicit readback.
+
+## GitHub Pages
+
+Create a GitHub repository for this project and set **Settings → Pages → Source** to **GitHub Actions**. Push to `main` to run the checks and publish `build/site`. Pull requests run the checks. The release packages CSS, JavaScript, shaders, and Wasm under one content-hashed URL, so each page load uses a coherent set of assets.

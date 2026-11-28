@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101823">
+  <title>Cloud Formation Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./@ASSETS@/style.css">
+  <script type="module" src="./@ASSETS@/app.js"></script>
+</head>
+<body>
+  <nav id="slots" aria-label="Saved presets"></nav>
+  <main>
+    <header>
+      <h1>Cloud Formation Lab</h1>
+      <div class="segmented" aria-label="Simulation view">
+        <button id="satellite" aria-pressed="true">Satellite</button>
+        <button id="section" aria-pressed="false">Cross-section</button>
+      </div>
+    </header>
+    <div id="viewport">
+      <canvas id="cpu" aria-label="CPU cloud simulation"></canvas>
+      <canvas id="gpu" aria-label="GPU cloud simulation" hidden></canvas>
+      <svg id="brush-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <div class="viewport-top">
+        <span id="view-label">SATELLITE</span>
+        <label class="field-label" for="field">Display</label>
+        <select id="field"><option value="cloud">Cloud water</option><option value="vapour">Vapour</option></select>
+      </div>
+      <div id="legend"><span id="legend-min">Clear</span><i></i><span id="legend-max">Dense</span></div>
+    </div>
+    <footer>
+      <div class="actions">
+        <button id="pause" disabled>Pause</button>
+        <button id="step" disabled>Step</button>
+        <button id="restart" disabled>Restart</button>
+      </div>
+      <div class="metrics" aria-label="Simulation performance">
+        <span><b id="fps">—</b> FPS</span>
+        <span><b id="hz">—</b> Hz</span>
+        <span id="dimensions">512 × 512</span>
+      </div>
+    </footer>
+    <p id="status" role="status"></p>
+  </main>
+  <aside aria-label="Simulation settings">
+    <h2>Simulation</h2>
+    <div class="setup">
+      <label>Backend <select id="backend"><option value="cpu">CPU · Wasm</option><option value="gpu">GPU · WebGPU</option></select></label>
+      <label id="grid-label">Grid <select id="size"><option value="256">256 × 256</option><option value="512">512 × 512</option><option value="1024">1024 × 1024</option></select></label>
+      <label>Seed <input id="seed" type="number" min="0" max="4294967295" step="1"></label>
+    </div>
+    <section class="control-group setup" aria-label="Cloud scenarios">
+      <h2>Cloud scenario</h2>
+      <label>Conditions <select id="scenario"></select></label>
+      <button id="load-scenario" disabled>Load scenario</button>
+    </section>
+    <section class="control-group setup" aria-label="Canvas tools">
+      <h2>Canvas tools</h2>
+      <label>Brush <select id="brush-tool">
+        <option value="0">Moisture</option><option value="1">Dry air</option><option value="2">Updraft</option>
+      </select></label>
+      <label class="brush-range">Size <input id="brush-size" type="range" min="2" max="24" step="1"></label>
+      <label class="brush-range">Strength <input id="brush-strength" type="range" min="5" max="100" step="5"></label>
+      <label id="slice-label" class="brush-range" hidden><span id="slice-title">Altitude</span>
+        <input id="brush-slice" type="range" min="0" max="100" step="1"></label>
+      <label id="depth-label" class="brush-range" hidden>Brush depth
+        <input id="brush-depth" type="range" min="3" max="50" step="1"></label>
+      <button id="pin-tool" aria-pressed="false">Pin source</button>
+      <label>Sources <select id="source-list"><option value="">No sources</option></select></label>
+      <div class="source-actions"><button id="move-source" aria-pressed="false">Move</button>
+        <button id="delete-source">Delete</button></div>
+      <p id="brush-help">Drag on the canvas to add moisture.</p>
+    </section>
+    <div id="controls"></div>
+    <button id="reset">Reset preset</button>
+  </aside>
+</body>
+</html>

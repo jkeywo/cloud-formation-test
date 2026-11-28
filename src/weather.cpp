@@ -1,0 +1,141 @@
+namespace {
+struct Cell { float v, c, ice, rain, lift, forcing, reserved[2]; };
+struct Brush { float x, y, z, radius, depth, amount, kind, reserved; };
+constexpr int capacity = 1024 * 1024;
+Cell states[2][capacity];
+float projected[capacity * 4];
+float p[24];
+Brush brushes[128];
+int side;
+
+float min(float a, float b) { return a < b ? a : b; }
+float max(float a, float b) { return a > b ? a : b; }
+float clamp(float x, float lo = 0, float hi = 1) { return min(max(x, lo), hi); }
+float abs(float x) { return x < 0 ? -x : x; }
+int limit(int x, int hi) { return x < 0 ? 0 : (x > hi ? hi : x); }
+}
+
+extern "C" {
+void* weather_state() { return states[side]; }
+void* weather_parameters() { return p; }
+void* weather_brushes() { return brushes; }
+
+void weather_tick() {
+    const int w = int(p[0]), h = int(p[1]), d = int(p[2]);
+    const bool sky = p[3] != 0;
+    const int stamps = int(p[4]);
+    if (w < 2 || h < 2 || d < 1 || w > 1024 || h > 1024 || d > 64 ||
+        w * h * d > capacity || stamps < 0 || stamps > 128 ||
+        (w & (w - 1)) || (h & (h - 1)) || (d & (d - 1))) return;
+    const float xscale = w / 256.0f, yscale = h / 128.0f, zscale = d / 256.0f;
+    const auto* old = states[side];
+    auto* next = states[side ^ 1];
+    auto id = [=](int x, int y, int z) {
+        return ((z & (d - 1)) * h + (sky ? limit(y, h - 1) : y & (h - 1))) * w + (x & (w - 1));
+    };
+    for (int z = 0; z < d; ++z) for (int y = 0; y < h; ++y) {
+        const float altitude = 1.0f - float(y) / (h - 1);
+        const float layer = sky ? max(0, 1 - abs(altitude - p[16]) * 8) : 0;
+        const float cap = sky ? clamp((p[16] - altitude) * 11 + 0.45f) : 1;
+        const float ux = clamp((p[5] + p[19] * altitude * float(sky)) * xscale, -.8f, .8f);
+        const float uz = d > 1 ? clamp(p[6] * zscale, -.2f, .2f) : 0.0f;
+        const float cold = sky ? clamp((altitude - p[18] - p[17] * .19f) * 7) : 0;
+        for (int x = 0; x < w; ++x) {
+            const int i = (z * h + y) * w + x;
+            const Cell a = old[i];
+            const Cell nx = old[id(x + (ux < 0 ? 1 : -1), y, z)];
+            const Cell nz = d > 1 ? old[id(x, y, z + (uz < 0 ? 1 : -1))] : a;
+            const Cell up = old[id(x, y + 1, z)];
+            const Cell down = old[id(x, y - 1, z)];
+            const float forcing = a.forcing;
+            const float thermal = max(0, a.v - .32f) * (1 - p[15]) * (0.45f + forcing) * 1.8f;
+            const float lift = sky ? (p[12] * forcing * (.95f - .40f * altitude) * .58f + thermal + a.lift * 2) * cap : 0;
+            const float uy = clamp((sky ? lift * yscale : -p[6] * xscale), -.65f, .65f);
+            const Cell ny = uy >= 0 ? up : down;
+            const float mix = p[9] * .18f;
+            const float wx = abs(ux) * .55f, wy = abs(uy) * .62f, wz = abs(uz);
+            auto transport = [&](float Cell::*value) {
+                const float at = a.*value;
+                return at + wx * (nx.*value - at) + wy * (ny.*value - at) + wz * (nz.*value - at)
+                    + mix * (up.*value + down.*value - 2 * at);
+            };
+            const float ground = clamp(1 - altitude * 9);
+            float vapour = transport(&Cell::v);
+            vapour += p[8] * (sky ? ground * (.015f + .985f * forcing) :
+                forcing * forcing * p[12]) * p[7];
+            if (sky) vapour += p[21] * clamp(1 - abs(altitude - p[22]) / p[14]) * forcing;
+            float localLift = a.lift * .965f;
+            for (int j = 0; j < stamps; ++j) {
+                const Brush b = brushes[j];
+                float dx = abs((x + .5f) / w - b.x);
+                float dy = abs((y + .5f) / h - b.y);
+                float dz = abs((z + .5f) / d - b.z);
+                dx = min(dx, 1 - dx);
+                if (!sky) dy = min(dy, 1 - dy);
+                if (d > 1) dz = min(dz, 1 - dz); else dz = 0;
+                const float depth = b.depth > 0 ? b.depth : b.radius;
+                const float ry = b.reserved != 0 ? depth : b.radius;
+                const float rz = b.reserved != 0 ? b.radius : depth;
+                if (dx >= b.radius || dy >= ry || dz >= rz) continue;
+                const float falloff = clamp(1 - (dx * dx / (b.radius * b.radius) +
+                    dy * dy / (ry * ry) + dz * dz / (rz * rz)));
+                if (b.kind == 2) localLift += falloff * b.amount;
+                else vapour += falloff * b.amount * (b.kind == 1 ? -1 : 1);
+            }
+            vapour = clamp(vapour * .9985f);
+            float cloud = clamp(transport(&Cell::c));
+            float ice = clamp(transport(&Cell::ice));
+            float rain = sky ? clamp(a.rain + wx * (nx.rain - a.rain)
+                + .64f * (down.rain - a.rain)) : 0;
+            const float saturation = sky ? clamp(.78f + p[17] * .16f - p[13] * altitude * .73f
+                - layer * .19f * p[15] + (1 - cap) * .17f + ground * .19f, .09f, 1.0f)
+                : .68f - p[12] * forcing * .30f;
+            const float excess = vapour - saturation;
+            const float condensed = max(0, excess) * p[10];
+            vapour -= condensed;
+            cloud += condensed * (1 - cold);
+            ice += condensed * cold;
+            const float freeze = cloud * cold * .075f;
+            const float melt = ice * (1 - cold) * .035f;
+            cloud += melt - freeze;
+            ice += freeze - melt;
+            const float drying = max(0, -excess) * p[11];
+            const float lostCloud = min(cloud, drying);
+            const float lostIce = min(ice, (drying - lostCloud) * .55f);
+            cloud -= lostCloud;
+            ice -= lostIce;
+            vapour += lostCloud + lostIce;
+            const float precip = sky ? max(0, cloud - .24f) * p[20] * .18f : 0;
+            const float rainLoss = min(rain, max(0, saturation - vapour) * .07f);
+            rain = (rain + precip - rainLoss) * (y == h - 1 ? .68f : 1.0f);
+            next[i] = {clamp(vapour + rainLoss), clamp(cloud - precip), clamp(ice),
+                clamp(rain), clamp(localLift), forcing, {0, 0}};
+        }
+    }
+    side ^= 1;
+}
+
+const float* weather_projection(int w, int h, int d, int section, int slice) {
+    const int rows = section || d == 1 ? h : d;
+    for (int row = 0; row < rows; ++row) for (int x = 0; x < w; ++x) {
+        const int layer = section ? slice : (d == 1 ? 0 : row);
+        const int y = section || d == 1 ? row : 0;
+        Cell value = states[side][(layer * h + y) * w + x];
+        if (!section && d > 1) {
+            for (int level = 1; level < h; ++level) {
+                const Cell cell = states[side][(layer * h + level) * w + x];
+                value.v = max(value.v, cell.v);
+                value.c = max(value.c, cell.c);
+                value.ice = max(value.ice, cell.ice);
+                value.rain = max(value.rain, cell.rain);
+            }
+        }
+        const int i = (row * w + x) * 4;
+        projected[i] = value.v;
+        projected[i + 1] = value.c;
+        projected[i + 2] = value.ice;
+        projected[i + 3] = value.rain;
+    }
+    return projected;
+}
+}

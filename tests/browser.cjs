@@ -1,0 +1,386 @@
+const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
+const { mkdir, readFile } = require('node:fs/promises');
+const { resolve, extname, sep } = require('node:path');
+const { cpus, platform, release: osRelease } = require('node:os');
+const { chromium, firefox } = require('@playwright/test');
+
+const gpuTest = process.argv.includes('--gpu');
+const volumeTest = process.argv.includes('--volume');
+const volumeTouch = process.argv.includes('--volume-touch');
+const volumeParity = process.argv.includes('--volume-parity');
+const root = resolve(__dirname, '../build/site');
+const prefix = '/cloud-formation-test/';
+const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
+  '.wasm': 'application/wasm', '.wgsl': 'text/plain', '.json': 'application/json' };
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url, 'http://localhost').pathname;
+  const file = resolve(root, path === prefix ? 'index.html' : path.slice(prefix.length));
+  if (path.startsWith(prefix) && file.startsWith(root + sep)) {
+    try {
+      const data = await readFile(file);
+      response.writeHead(200, { 'Content-Type': mime[extname(file)] });
+      response.end(data);
+      return;
+    } catch {}
+  }
+  response.writeHead(404).end();
+});
+
+async function open(page, url) {
+  await page.goto(url);
+  await page.waitForFunction(() => !document.querySelector('#pause').disabled ||
+    document.querySelector('#status').textContent, undefined, { timeout: 5000 });
+  assert.equal(await page.locator('#pause').isEnabled(), true, await page.locator('#status').textContent());
+  await page.locator('#pause').click();
+}
+
+async function selectScenario(page, scenario) {
+  await page.locator('#scenario').selectOption(scenario);
+  await page.locator('#load-scenario').click();
+}
+
+async function point(page, x, y) {
+  const viewport = page.locator('#viewport');
+  await viewport.scrollIntoViewIfNeeded();
+  const box = await viewport.boundingBox();
+  return { x: Math.round(box.x + box.width * x), y: Math.round(box.y + box.height * y) };
+}
+
+async function pinSource(page, kind, x, y) {
+  await page.locator('#brush-tool').selectOption(String(kind));
+  await page.locator('#pin-tool').click();
+  const position = await point(page, x, y);
+  await page.mouse.click(position.x, position.y);
+}
+
+async function sweep(page, touch) {
+  const a = await point(page, .16, .52);
+  const b = await point(page, .82, .52);
+  if (touch) {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [a] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [b] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } finally {
+      await cdp.detach();
+    }
+  } else {
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y);
+    await page.mouse.up();
+  }
+}
+
+async function checkBrush(page, touch, shared = false) {
+  await selectScenario(page, 'cumulus');
+  if (shared) await page.locator('#section').click();
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 0);
+  await sweep(page, touch);
+  assert.ok(await page.evaluate(() => cloudFormationTest.settings().pendingStrokes) >= 12);
+  assert.ok(await page.locator('#brush-overlay .queued').count() >= 12);
+  const effect = async () => page.evaluate(async () => {
+    const { dimensions: [width, height, depth], fields } = await cloudFormationTest.snapshot({ full: true });
+    const z = Math.floor(depth / 2);
+    const row = Math.floor(height * .52);
+    return Array.from({ length: 9 }, (_, i) => fields[((z * height + row) * width + Math.floor(width * (.20 + i * .07))) * 8]);
+  });
+  const before = await effect();
+  await page.locator('#step').click();
+  await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
+  const after = await effect();
+  assert.ok(after.every((value, index) => value > before[index] + .025), 'Brush stamps connect between touch samples');
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().pendingStrokes), 0);
+  await pinSource(page, 2, .55, .62);
+  const pin = await page.evaluate(() => cloudFormationTest.settings().pins[0]);
+  await page.locator('#move-source').click();
+  const next = await point(page, .63, .73);
+  await page.mouse.click(next.x, next.y);
+  assert.ok(await page.evaluate(x => cloudFormationTest.settings().pins[0].x > x, pin.x));
+  if (shared) {
+    await page.locator('#satellite').click();
+    const slice = page.locator('#brush-slice');
+    await slice.fill('27');
+    assert.equal(await page.locator('#brush-overlay .selected').count(), 1);
+    assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 1);
+  }
+  await page.locator('#delete-source').click();
+  assert.deepEqual(await page.evaluate(() => cloudFormationTest.settings().pins), []);
+  await pinSource(page, 0, .52, .5);
+  await page.locator('#restart').click();
+  assert.deepEqual(await page.evaluate(() => cloudFormationTest.settings().pins), []);
+}
+
+async function volume(page) {
+  await selectScenario(page, 'storm');
+  for (const [kind, x, y] of [[0, .40, .65], [0, .55, .59], [2, .45, .67], [2, .57, .63]]) {
+    await pinSource(page, kind, x, y);
+  }
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().pins.length), 4);
+  await page.locator('#section').click();
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().pins.length), 4);
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 0);
+  await page.locator('#satellite').click();
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().pins.length), 4);
+  await page.locator('#pause').click();
+  await page.waitForFunction(() => cloudFormationTest.settings().tick > 12);
+  await page.evaluate(() => cloudFormationTest.startBenchmark());
+  await page.waitForTimeout(60_000);
+  const report = await page.evaluate(() => cloudFormationTest.stopBenchmark());
+  console.log(JSON.stringify({ cpu: cpus()[0]?.model, os: `${platform()} ${osRelease()}`,
+    backend: gpuTest ? 'gpu' : 'cpu', browser: await page.evaluate(() => navigator.userAgent), ...report }));
+}
+
+async function cpu(page) {
+  const snapshot = () => page.evaluate(async () => (await cloudFormationTest.snapshot()).tick);
+  const first = await snapshot();
+  await page.locator('#step').click();
+  await page.waitForFunction(tick => cloudFormationTest.settings().tick === tick, first + 1);
+  await page.locator('#section').click();
+  assert.equal(await snapshot(), 0);
+  await page.locator('#satellite').click();
+  assert.equal(await snapshot(), first + 1);
+  await page.locator('#restart').click();
+  assert.equal(await snapshot(), 0);
+  await page.evaluate(() => {
+    window.initial = cloudFormationTest.snapshot();
+    document.querySelector('#step').click();
+  });
+  await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
+  await page.locator('#restart').click();
+  assert.equal(await page.evaluate(async () => {
+    const [a, b] = await Promise.all([window.initial, cloudFormationTest.snapshot()]);
+    return a.state.every((value, index) => value === b.state[index]);
+  }), true);
+
+  for (const size of [256, 1024, 512]) {
+    await page.locator('#size').selectOption(String(size));
+    assert.deepEqual(await page.evaluate(async () => {
+      const { tick, state } = await cloudFormationTest.snapshot();
+      return [tick, state.length];
+    }), [0, size ** 2 * 2]);
+  }
+  const seed = page.locator('#seed');
+  await seed.fill('2');
+  await seed.press('Tab');
+  assert.deepEqual(await page.evaluate(async () => {
+    const current = await cloudFormationTest.snapshot();
+    const initial = await window.initial;
+    return [current.seed, current.tick, current.state.some((value, index) => value !== initial.state[index])];
+  }), [2, 0, true]);
+  await page.locator('#section').click();
+  assert.equal(await snapshot(), 0);
+  await page.locator('#satellite').click();
+  await seed.fill('1');
+  await seed.press('Tab');
+
+  await page.evaluate(() => cloudFormationTest.setParameter('moisture', .02));
+  await page.getByRole('button', { name: 'Preset 2', exact: true }).click();
+  await page.evaluate(() => cloudFormationTest.setParameter('moisture', .015));
+  await page.locator('#section').click();
+  await page.evaluate(() => cloudFormationTest.setParameter('lift', 2.25));
+  await page.locator('#field').selectOption('vapour');
+  await page.reload();
+  await page.locator('#pause:enabled').waitFor();
+  assert.equal(await page.locator('#lift').inputValue(), '2.25');
+  assert.equal(await page.locator('#field').inputValue(), 'vapour');
+  await page.locator('#satellite').click();
+  assert.equal(await page.locator('#moisture').inputValue(), '0.015');
+  await page.locator('#reset').click();
+  assert.equal(await page.locator('#moisture').inputValue(), '0.0065');
+  await page.getByRole('button', { name: 'Preset 1', exact: true }).click();
+  assert.equal(await page.locator('#moisture').inputValue(), '0.02');
+  await page.locator('#field').selectOption('cloud');
+  await page.locator('#reset').click();
+  await page.waitForFunction(() => cloudFormationTest.settings().tick > 30);
+  assert.ok(await page.locator('#cpu').evaluate(canvas => {
+    const pixels = new Uint8Array(4);
+    const gl = canvas.getContext('webgl2');
+    // Read on the next animation frame before the browser clears the drawing buffer.
+    return new Promise(resolve => requestAnimationFrame(() => {
+      gl.readPixels(canvas.width / 2, canvas.height / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      resolve(pixels[2] > 10);
+    }));
+  }), 'WebGL renders visible pixels');
+  await page.screenshot({ path: 'artifacts/satellite.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#section').click();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  const settings = await page.getByRole('complementary').boundingBox();
+  const viewport = await page.locator('#viewport').boundingBox();
+  assert.ok(settings.y > viewport.y + viewport.height, 'Narrow layout keeps controls below the viewport');
+  await page.waitForFunction(() => cloudFormationTest.settings().tick > 30);
+  await page.screenshot({ path: 'artifacts/cross-section-mobile.png', fullPage: true });
+}
+
+async function gpu(page, shared = false) {
+  if (!shared) await page.locator('#size').selectOption('256');
+  for (const view of shared ? ['section'] : ['satellite', 'section']) {
+    await page.locator('#' + view).click();
+    if (view === 'section') await selectScenario(page, 'storm');
+    await page.evaluate(() => { window.cpuFixtures = []; });
+    for (const backend of ['cpu', 'gpu']) {
+      await page.locator('#backend').selectOption(backend);
+      await page.waitForFunction(mode => cloudFormationTest.settings().activeBackend === mode ||
+        document.querySelector('#status').textContent.includes('Using CPU'), backend);
+      assert.equal(await page.evaluate(() => cloudFormationTest.settings().activeBackend), backend,
+        await page.locator('#status').textContent());
+      await page.locator('#restart').click();
+      for (const [tick, tolerance] of [[0, 0], [1, 1e-4], [60, 1e-3]]) {
+        if (tick === 1) {
+          await pinSource(page, 0, .51, .49);
+          if (view === 'section') await pinSource(page, 2, .47, .65);
+          await page.locator('#brush-tool').selectOption('1');
+          await sweep(page, false);
+        }
+        await page.evaluate(target => {
+          for (let index = 0; index < target; index++) document.querySelector('#step').click();
+        }, tick === 0 ? 0 : tick === 1 ? 1 : 59);
+        await page.waitForFunction(target => cloudFormationTest.settings().tick === target, tick);
+        const difference = await page.evaluate(async ({ tick, backend, view }) => {
+          const { fields: state } = await cloudFormationTest.snapshot({ full: true });
+          if (backend === 'cpu') {
+            window.cpuFixtures[tick] = state;
+            return 0;
+          }
+          let max = 0;
+          let cell = 0;
+          let changed = 0;
+          for (let index = 0; index < state.length; index++) {
+            if (!Number.isFinite(state[index]) || state[index] < 0 || state[index] > 1) {
+              return { invalid: index, value: state[index] };
+            }
+            const error = Math.abs(state[index] - window.cpuFixtures[tick][index]);
+            if (state[index] !== window.cpuFixtures[0][index]) changed++;
+            if (error > max) {
+              max = error;
+              cell = index;
+            }
+          }
+          if (view === 'section' && tick === 60) {
+            for (const [field, name] of [[2, 'ice'], [3, 'rain']]) {
+              if (!state.some((value, index) => index % 8 === field && value > .02)) return { missing: name };
+            }
+          }
+          return { max, cell, changed, gpu: [...state.slice(cell - 1, cell + 1)],
+            cpu: [...window.cpuFixtures[tick].slice(cell - 1, cell + 1)],
+            initial: [...window.cpuFixtures[0].slice(cell - 1, cell + 1)] };
+        }, { tick, backend, view });
+        if (backend === 'gpu') assert.ok(difference.max <= tolerance, `${view} tick ${tick}: ${JSON.stringify(difference)}`);
+      }
+    }
+    await page.locator('#backend').selectOption('cpu');
+    assert.equal(await page.evaluate(async () => (await cloudFormationTest.snapshot()).tick), 60);
+    await page.locator('#backend').selectOption('gpu');
+    assert.equal(await page.evaluate(async () => (await cloudFormationTest.snapshot()).tick), 60);
+    await page.locator('#backend').selectOption('cpu');
+  }
+  await page.locator('#backend').selectOption('gpu');
+  await page.locator('#satellite').click();
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 60);
+  await page.locator('#section').click();
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 60);
+  for (const size of shared ? [] : [512, 1024]) {
+    await page.locator('#size').selectOption(String(size));
+    await page.locator('#step').click();
+    await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
+    assert.equal(await page.evaluate(async () => (await cloudFormationTest.snapshot()).size), size);
+  }
+  if (!shared) await page.locator('#size').selectOption('256');
+  await page.locator('#pause').click();
+  await page.evaluate(() => cloudFormationTest.startBenchmark());
+  await page.waitForTimeout(1200);
+  const report = await page.evaluate(() => cloudFormationTest.stopBenchmark());
+  assert.ok(report.meanFps > 0 && report.simulationHz > 0 && report.p95Ms > 0);
+  if (report.gpuTimings) {
+    assert.ok(report.gpuTimings.computeMeanMs >= 0 && report.gpuTimings.renderMeanMs >= 0);
+  }
+  await page.screenshot({ path: 'artifacts/webgpu.png' });
+  await page.evaluate(() => window.testGpuDevice.destroy());
+  await page.getByRole('status').filter({ hasText: 'device was lost' }).waitFor();
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().activeBackend), 'cpu');
+}
+
+async function main() {
+  await mkdir('artifacts', { recursive: true });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}${prefix}`;
+  const browserType = process.env.BROWSER_ENGINE === 'firefox' && !gpuTest && !volumeTouch ? firefox : chromium;
+  const browser = await browserType.launch({
+    channel: process.env.BROWSER_CHANNEL || (gpuTest ? 'chromium' : undefined),
+    args: process.env.GPU_SOFTWARE === '1' ? ['--ignore-gpu-blocklist', '--enable-unsafe-webgpu',
+      '--use-angle=swiftshader', '--use-vulkan=swiftshader', '--enable-features=Vulkan',
+      '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader'] : [],
+  });
+  try {
+    const page = await browser.newPage(volumeTouch ? {
+      viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+    } : { viewport: { width: 1320, height: 880 } });
+    if (gpuTest) await page.addInitScript(() => {
+      if (!navigator.gpu) return;
+      const requestDevice = GPUAdapter.prototype.requestDevice;
+      GPUAdapter.prototype.requestDevice = async function (...args) {
+        const device = await requestDevice.apply(this, args);
+        window.testGpuDevice = device;
+        return device;
+      };
+    });
+    const errors = [];
+    page.on('pageerror', error => {
+      errors.push(error.message);
+      if (process.env.DEBUG_BROWSER) console.log(error);
+    });
+    page.on('console', message => {
+      if (message.type() === 'error' || /validation error/i.test(message.text())) errors.push(message.text());
+      if (process.env.DEBUG_BROWSER) console.log(message.type(), message.text());
+    });
+    const assets = [];
+    page.on('request', request => { if (request.url().includes('/assets/')) assets.push(request.url()); });
+    if (volumeTest && gpuTest) await page.addInitScript(() => {
+      localStorage.setItem('cloud-formation-test.settings.v1', '{"backend":"gpu"}');
+    });
+    await open(page, (volumeTest || volumeTouch || volumeParity) ? url : url + '?volume=0');
+    if (volumeTest && gpuTest) await page.waitForFunction(() => cloudFormationTest.settings().activeBackend === 'gpu');
+    await (volumeTouch ? checkBrush(page, true, true) : volumeTest ? volume(page)
+      : gpuTest ? gpu(page, volumeParity) : cpu(page));
+    const release = await (await fetch(new URL('release.json', url))).json();
+    assert.ok(assets.length > 3 && assets.every(asset => asset.startsWith(`${url}assets/${release.release}/`)));
+    assert.deepEqual(errors, []);
+    if (!gpuTest && !volumeTest && !volumeTouch) {
+      const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true,
+        isMobile: browserType === chromium });
+      await touch.addInitScript(() => {
+        const key = 'cloud-formation-test.settings.v1';
+        if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
+          view: 'section', slots: [{ section: { lift: 2.23 }, satellite: { moisture: .012 } }],
+        }));
+      });
+      await open(touch, url + '?volume=0');
+      assert.equal(await touch.locator('#lift').inputValue(), '2.23');
+      await touch.locator('#satellite').click();
+      assert.equal(await touch.locator('#moisture').inputValue(), '0.012');
+      await checkBrush(touch, browserType === chromium);
+      await touch.close();
+      const fallback = await browser.newPage();
+      await fallback.addInitScript(() => {
+        Object.defineProperty(navigator, 'gpu', { value: undefined });
+        Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage is blocked'); } });
+      });
+      await open(fallback, url);
+      await fallback.locator('#backend').selectOption('gpu');
+      await fallback.getByRole('status').filter({ hasText: 'Using CPU' }).waitFor();
+      assert.equal(await fallback.locator('#backend').inputValue(), 'cpu');
+      await fallback.getByRole('button', { name: 'Preset 3', exact: true }).click();
+      assert.equal(await fallback.evaluate(() => cloudFormationTest.settings().slot), 2);
+    }
+    if (volumeTouch) console.log('Touch painting and cross-view pin placement passed in the shared volume.');
+    else if (gpuTest && !volumeTest) console.log('WebGPU and CPU weather parity passed.');
+    else if (!volumeTest) console.log('Browser controls, rendering, and fallback passed.');
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => server.close());
