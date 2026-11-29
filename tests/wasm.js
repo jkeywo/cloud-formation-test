@@ -15,7 +15,9 @@ function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, a
   function state() {
     return new Float32Array(wasm.memory.buffer, wasm.weather_state(), initial.state.length);
   }
-  new Float32Array(wasm.memory.buffer, wasm.weather_upload_state(), initial.state.length).set(initial.state);
+  const upload = wasm.weather_upload_state(initial.state.length / 8);
+  assert.ok(upload);
+  new Float32Array(wasm.memory.buffer, upload, initial.state.length).set(initial.state);
   if (packed) wasm.weather_prepare_wrapped(...dimensions);
   const config = new Float32Array(wasm.memory.buffer, wasm.weather_parameters(), weatherParameterCount);
   const input = new Float32Array(wasm.memory.buffer, wasm.weather_brushes(), 128 * 8);

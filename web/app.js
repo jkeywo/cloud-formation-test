@@ -9,7 +9,8 @@ const key = 'cloud-formation-test.settings.v1';
 const sizes = [256, 512, 1024];
 const volume = new URLSearchParams(location.search).get('volume') !== '0';
 const displayViews = volume ? ['orbit', ...views] : views;
-const volumeSizes = [32, 64, 128];
+const volumeHeights = new Map([[32, 16], [64, 32], [128, 64], [256, 64]]);
+const volumeLabel = (side, height) => `${side} × ${side} × ${height}`;
 const stepTime = 1000 / 60;
 const colours = ['#87e0d4', '#88b9fa', '#b6a3f0', '#e6a4cc', '#efbb83', '#cbdc87'];
 const validSeed = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
@@ -22,7 +23,7 @@ function loadSettings() {
       : (views.includes(raw?.view) ? raw.view : 'satellite'),
     backend: raw?.backend === 'gpu' ? 'gpu' : 'cpu',
     size: sizes.includes(raw?.size) ? raw.size : 512,
-    volumeSize: volumeSizes.includes(raw?.volumeSize) ? raw.volumeSize : 64,
+    volumeSize: volumeHeights.has(raw?.volumeSize) ? raw.volumeSize : 64,
     worldMode: raw?.worldMode === 'edges' ? 'edges' : 'wrapped',
     seed: validSeed(raw?.seed) ? raw.seed : 1,
     field: raw?.field === 'vapour' ? 'vapour' : 'cloud',
@@ -84,8 +85,21 @@ const tools = setUpBrush({
 });
 const camera = orbitCamera(canvas, () => ready && settings.view === 'orbit', () => { dirty = true; });
 
+function cellCount(dimensions) {
+  const [w, h, d] = dimensions;
+  return w * h * d;
+}
+
 function cpuState(current) {
-  return new Float32Array(wasm.memory.buffer, wasm.weather_state(), current.state.length);
+  const pointer = wasm.weather_state();
+  return new Float32Array(wasm.memory.buffer, pointer, cellCount(current.dimensions) * 8);
+}
+
+function cpuUpload(dimensions) {
+  const count = cellCount(dimensions);
+  const pointer = wasm.weather_upload_state(count);
+  if (!pointer) throw new Error('This device could not allocate memory for the selected resolution.');
+  return new Float32Array(wasm.memory.buffer, pointer, count * 8);
 }
 
 function world() {
@@ -94,11 +108,16 @@ function world() {
   let current = worlds.get(key);
   if (!current) {
     const { volumeSize, size } = settings;
-    const dimensions = volume ? [volumeSize, volumeSize / 2, volumeSize] : [size, size, 1];
-    const initial = weatherWorld(dimensions, key === 'section', settings.seed, slot().scenario, wrapped(), preset());
+    const dimensions = volume ? [volumeSize, volumeHeights.get(volumeSize), volumeSize] : [size, size, 1];
+    const destination = backend === 'cpu' && volume ? cpuUpload(dimensions) : undefined;
+    const initial = weatherWorld(dimensions, key === 'section', settings.seed, slot().scenario, wrapped(), preset(), destination);
     current = backend === 'gpu'
       ? { tick: 0, dimensions, gpu: gpu.world(initial, key === 'section', wrapped()) }
-      : { tick: 0, ...initial };
+      : destination ? { tick: 0, dimensions } : { tick: 0, ...initial };
+    if (destination) {
+      if (wrapped()) wasm.weather_prepare_wrapped(...dimensions);
+      attachedCpu = current;
+    }
     current.forcingCycles = 0;
     current.strokes = [];
     current.pins = [];
@@ -106,8 +125,7 @@ function world() {
   }
   if (backend === 'cpu' && attachedCpu !== current) {
     if (attachedCpu) attachedCpu.state.set(cpuState(attachedCpu));
-    new Float32Array(wasm.memory.buffer, wasm.weather_upload_state(), current.state.length).set(current.state);
-    if (wrapped()) wasm.weather_prepare_wrapped(...current.dimensions);
+    cpuUpload(current.dimensions).set(current.state);
     attachedCpu = current;
   }
   return current;
@@ -130,7 +148,7 @@ function sync() {
   element('seed').value = settings.seed;
   element('field').value = settings.field;
   element('dimensions').textContent = volume
-    ? `${settings.volumeSize} × ${settings.volumeSize} × ${settings.volumeSize / 2}`
+    ? volumeLabel(settings.volumeSize, volumeHeights.get(settings.volumeSize))
     : `${settings.size} × ${settings.size}`;
   element('view-label').textContent = tools.description();
   const vapour = settings.field === 'vapour';
@@ -250,8 +268,8 @@ element('backend').onchange = event => {
   selectBackend(event.target.value);
 };
 if (volume) {
-  element('size').replaceChildren(...volumeSizes.map(size =>
-    new Option(`${size} × ${size} × ${size / 2}`, size)));
+  element('size').replaceChildren(...Array.from(volumeHeights, ([size, height]) =>
+    new Option(volumeLabel(size, height), size)));
 }
 element('world-mode').onchange = event => {
   settings.worldMode = event.target.value;
@@ -261,8 +279,16 @@ element('world-mode').onchange = event => {
   sync();
 };
 element('size').onchange = event => {
-  settings[volume ? 'volumeSize' : 'size'] = Number(event.target.value);
-  resetWorld(true);
+  const key = volume ? 'volumeSize' : 'size';
+  const previous = settings[key];
+  settings[key] = Number(event.target.value);
+  try {
+    resetWorld(true);
+  } catch (error) {
+    settings[key] = previous;
+    resetWorld(true);
+    element('status').textContent = error.message;
+  }
   save();
   sync();
 };

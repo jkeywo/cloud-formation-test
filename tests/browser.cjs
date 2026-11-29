@@ -133,16 +133,19 @@ async function previewScenarios(page) {
 
 async function checkVolumeResolution(page) {
   await page.locator('#orbit').click();
-  for (const width of [32, 128, 64]) {
+  for (const [width, height] of [[32, 16], [128, 64], [256, 64], [64, 32]]) {
     await page.locator('#size').selectOption(String(width));
     assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 0);
-    assert.equal(await page.locator('#dimensions').textContent(), `${width} × ${width} × ${width / 2}`);
+    assert.equal(await page.locator('#dimensions').textContent(), `${width} × ${width} × ${height}`);
     await page.locator('#step').click();
     await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
     assert.deepEqual(await page.evaluate(async () => {
       const { dimensions, fields } = await cloudFormationTest.snapshot({ full: true });
-      return { dimensions, length: fields.length, valid: fields.every(Number.isFinite) };
-    }), { dimensions: [width, width / 2, width], length: width ** 3 * 4, valid: true });
+      const [columns, levels] = dimensions;
+      const ground = fields.subarray((levels - 1) * columns * 8, levels * columns * 8);
+      return { dimensions, length: fields.length, valid: fields.every(Number.isFinite),
+        heated: ground.some((value, index) => index % 8 === 4 && value > 0) };
+    }), { dimensions: [width, height, width], length: width * height * width * 8, valid: true, heated: true });
   }
 }
 

@@ -29,7 +29,8 @@ def compile_wasm(output, sdk, *, simd=False):
         command.append("-msimd128")
     subprocess.run(command + [
         str(ROOT / "src/weather.cpp"), "-std=c++20", "-O3", "-ffp-contract=off",
-        "--no-entry", "-sSTANDALONE_WASM=1", "-sINITIAL_MEMORY=100663296",
+        "--no-entry", "-sSTANDALONE_WASM=1", "-sINITIAL_MEMORY=33554432",
+        "-sALLOW_MEMORY_GROWTH=1", "-sABORTING_MALLOC=0",
         "-sEXPORTED_FUNCTIONS=" + json.dumps(EXPORTS, separators=(",", ":")), "-o", str(output),
     ], check=True, env=env)
 

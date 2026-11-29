@@ -2,7 +2,7 @@
 using Quad = WaterVector;
 
 enum WaterPhase { clouds = 1, crystals = 2, precipitation = 4 };
-unsigned char activeWater[2][capacity / 4];
+unsigned char activeWater[2][256 * 1024];
 
 struct WaterActivity {
     v128_t cloud{}, ice{}, rain{};
@@ -75,7 +75,7 @@ Interleaved interleave_water(Quad v, Quad c, Quad ice, Quad rain) {
 
 void project_wrapped(int w, int h, int d, bool section, int slice) {
     const int columns = w / 4, rows = section ? h : d;
-    const auto* grid = states[side].blocks;
+    const auto* grid = blocks(side);
     for (int row = 0; row < rows; ++row) for (int x = 0; x < columns; ++x) {
         const auto* first = grid + ((section ? slice * h + row : row * h) * columns + x);
         Quad v = first->v, c = first->c, ice = first->ice, rain = first->rain;
@@ -109,7 +109,7 @@ struct VolumeRows {
 struct FaceFluxes { Quad west, east, north, south, below, above; };
 
 struct SurfaceNoise {
-    static constexpr int widthLimit = 128;
+    static constexpr int widthLimit = 256;
     struct Samples {
         float base[widthLimit * widthLimit], current[widthLimit * widthLimit], next[widthLimit * widthLimit];
     };
@@ -196,8 +196,8 @@ Quad move_rain(const VolumeRows& row, FaceFluxes faces, bool ceiling) {
 
 void tick_wrapped(int w, int h, int d) {
     const int columns = w / 4;
-    const auto* old = states[side].blocks;
-    auto* next = new (states[side ^ 1].blocks) Block[capacity / 4];
+    const auto* old = blocks(side);
+    auto* next = begin_blocks(side ^ 1);
     const auto* previousActivity = activeWater[side];
     auto* nextActivity = activeWater[side ^ 1];
     const float layerStep = 11.f / (h - 1), halfLayer = .5f / (h - 1);

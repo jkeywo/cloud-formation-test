@@ -175,9 +175,9 @@ export function scenarioParameters(name, volume, wrapped = false) {
   return { ...conditions, windSpeed: Math.max(.72, recipe.windSpeed ?? .72), ...boundary[name] };
 }
 
-export function weatherWorld(dimensions, sky, seed, scenario, wrapped = false, conditions) {
+export function weatherWorld(dimensions, sky, seed, scenario, wrapped = false, conditions, destination) {
   const [w, h, d] = dimensions;
-  const state = new Float32Array(w * h * d * 8);
+  const state = destination ? destination.fill(0) : new Float32Array(w * h * d * 8);
   if (!sky) {
     const initial = initialWorld(w, 'satellite', seed);
     for (let i = 0; i < w * h; i++) {

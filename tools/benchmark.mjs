@@ -6,7 +6,6 @@ const files = process.argv.length > 2 ? process.argv.slice(2) : ['build/cloud.wa
 const modes = ['wrapped', 'edges'];
 for (const file of files) {
   const { instance: { exports: wasm } } = await WebAssembly.instantiate(await readFile(file));
-  const config = new Float32Array(wasm.memory.buffer, wasm.weather_parameters(), weatherParameterCount);
   for (const width of [64, 128]) for (const mode of modes) {
     const wrapped = mode === 'wrapped';
     const dimensions = [width, width / 2, width];
@@ -18,9 +17,11 @@ for (const file of files) {
       weatherTick(settings, tick, dimensions, true, 0, seed, wrapped));
     const samples = [];
     for (let trial = 0; trial < 3; trial++) {
-      const upload = wasm.weather_upload_state?.() ?? wasm.weather_state();
+      const upload = wasm.weather_upload_state?.(state.length / 8) ?? wasm.weather_state();
+      if (!upload) throw new Error('Could not allocate the simulation state.');
       new Float32Array(wasm.memory.buffer, upload, state.length).set(state);
       if (wrapped) wasm.weather_prepare_wrapped?.(...dimensions);
+      const config = new Float32Array(wasm.memory.buffer, wasm.weather_parameters(), weatherParameterCount);
       for (let tick = 0; tick < warmup; tick++) {
         config.set(inputs[tick]);
         wasm.weather_tick();

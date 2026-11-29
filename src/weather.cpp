@@ -1,8 +1,14 @@
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <new>
 #ifdef __wasm_simd128__
 #include <wasm_simd128.h>
+#endif
+
+#ifdef __EMSCRIPTEN__
+// The standalone loader reads memory.buffer again after allocating state.
+extern "C" void emscripten_notify_memory_growth(int) {}
 #endif
 
 namespace {
@@ -11,7 +17,8 @@ namespace {
 struct Cell { float v, c, ice, rain, lift, forcing, phase, layerOffset; };
 static_assert(sizeof(Cell) == 8 * sizeof(float));
 struct Brush { float x, y, z, radius, depth, amount, kind, reserved; };
-constexpr int capacity = 1024 * 1024;
+constexpr int standardCapacity = 1024 * 1024;
+constexpr int capacity = 256 * 256 * 64;
 #ifdef __wasm_simd128__
 using WaterVector = float __attribute__((vector_size(16)));
 struct Block {
@@ -21,15 +28,30 @@ struct Block {
 static_assert(sizeof(Block) == 4 * sizeof(Cell));
 int packedWidth, packedHeight, packedDepth;
 #endif
-union State {
-    Cell cells[capacity];
+unsigned char* states[2];
+int allocatedCells;
+bool reserve_states(int count) {
+    if (count <= allocatedCells) return true;
+    const auto bytes = count * sizeof(Cell);
+    std::unique_ptr<unsigned char[]> first(new (std::nothrow) unsigned char[bytes]);
+    if (!first) return false;
+    std::unique_ptr<unsigned char[]> second(new (std::nothrow) unsigned char[bytes]);
+    if (!second) return false;
+    delete[] states[0];
+    delete[] states[1];
+    states[0] = first.release();
+    states[1] = second.release();
+    allocatedCells = count;
+    return true;
+}
+Cell* cells(int index) { return reinterpret_cast<Cell*>(states[index]); }
+Cell* begin_cells(int index) { return new (states[index]) Cell[allocatedCells]; }
 #ifdef __wasm_simd128__
-    Block blocks[capacity / 4];
+Block* blocks(int index) { return reinterpret_cast<Block*>(states[index]); }
+Block* begin_blocks(int index) { return new (states[index]) Block[allocatedCells / 4]; }
 #endif
-};
-State states[2];
-Cell* begin_cells(State& state) { return new (state.cells) Cell[capacity]; }
-float projected[capacity * 4];
+// The same scratch buffer holds a 1024² float projection or the largest RGBA8 volume.
+float projected[standardCapacity * 4];
 float p[36];
 Brush brushes[128];
 int side;
@@ -119,8 +141,8 @@ void tick_cells(int w, int h, int d) {
     const float xscale = w / 256.0f, yscale = h / 128.0f;
     const float warmLayerTop = .095f + .162f * (1 - p[15]);
     const float windSpeed = std::sqrt(p[5] * p[5] + p[6] * p[6]);
-    const auto* old = states[side].cells;
-    auto* next = begin_cells(states[side ^ 1]);
+    const auto* old = cells(side);
+    auto* next = begin_cells(side ^ 1);
     auto row = [=](int y, int z) {
         return old + ((sides ? limit(z, d - 1) : z & (d - 1)) * h +
             (sky ? limit(y, h - 1) : y & (h - 1))) * w;
@@ -358,31 +380,36 @@ void* weather_state() {
 #ifdef __wasm_simd128__
     if (packedWidth) {
         // Snapshots use the idle buffer. Rendering reads the packed state directly.
-        auto* staging = begin_cells(states[side ^ 1]);
-        unpack_cells(staging, states[side].blocks, packedWidth * packedHeight * packedDepth);
+        auto* staging = begin_cells(side ^ 1);
+        unpack_cells(staging, blocks(side), packedWidth * packedHeight * packedDepth);
         return staging;
     }
 #endif
-    return states[side].cells;
+    if (!allocatedCells) {
+        if (!reserve_states(standardCapacity)) return nullptr;
+        return new (states[side]) Cell[allocatedCells]{};
+    }
+    return cells(side);
 }
 
-void* weather_upload_state() {
+void* weather_upload_state(int count) {
+    if (count < 0 || count > capacity || !reserve_states(count ? count : standardCapacity)) return nullptr;
 #ifdef __wasm_simd128__
     packedWidth = 0;
 #endif
-    return begin_cells(states[side]);
+    return begin_cells(side);
 }
 
 void weather_prepare_wrapped(int w, int h, int d) {
 #ifdef __wasm_simd128__
     if (w < 4 || w > SurfaceNoise::widthLimit || d < 2 || d > SurfaceNoise::widthLimit ||
-        h < 2 || h > 1024 || h > capacity / (w * d) || (w & (w - 1)) || (h & (h - 1)) || (d & (d - 1))) return;
+        h < 2 || h > 1024 || h > allocatedCells / (w * d) || (w & (w - 1)) || (h & (h - 1)) || (d & (d - 1))) return;
     packedWidth = w;
     packedHeight = h;
     packedDepth = d;
     // Reuse the simulation's two buffers even when their layout changes.
-    auto* target = new (states[side ^ 1].blocks) Block[capacity / 4];
-    pack_cells(target, states[side].cells, activeWater[side ^ 1], w, w * h * d);
+    auto* target = begin_blocks(side ^ 1);
+    pack_cells(target, cells(side), activeWater[side ^ 1], w, w * h * d);
     side ^= 1;
 #endif
 }
@@ -392,9 +419,11 @@ void* weather_brushes() { return brushes; }
 
 void weather_tick() {
     const int w = int(p[0]), h = int(p[1]), d = int(p[2]), stamps = int(p[4]);
-    if (w < 2 || h < 2 || d < 1 || w > 1024 || h > 1024 || d > 128 ||
-        w * h * d > capacity || stamps < 0 || stamps > 128 ||
+    if (w < 2 || h < 2 || d < 1 || w > 1024 || h > 1024 || d > 256 ||
+        stamps < 0 || stamps > 128 ||
         (w & (w - 1)) || (h & (h - 1)) || (d & (d - 1))) return;
+    if (!allocatedCells && !weather_state()) return;
+    if (w * h * d > allocatedCells) return;
 #ifdef __wasm_simd128__
     if (packedWidth) {
         if (w != packedWidth || h != packedHeight || d != packedDepth || p[3] == 0 || p[33] == 0) return;
@@ -419,7 +448,7 @@ const unsigned char* weather_rgba(int w, int h, int d) {
     };
     if (packedWidth) {
         for (int i = 0; i < count; i += 4) {
-            const auto& block = states[side].blocks[i / 4];
+            const auto& block = blocks(side)[i / 4];
             const auto a = wasm_u16x8_narrow_i32x4(bytes((v128_t)block.v), bytes((v128_t)block.c));
             const auto b = wasm_u16x8_narrow_i32x4(bytes((v128_t)block.ice), bytes((v128_t)block.rain));
             const auto lanes = wasm_u8x16_narrow_i16x8(a, b);
@@ -429,14 +458,14 @@ const unsigned char* weather_rgba(int w, int h, int d) {
         return image;
     }
     for (int i = 0; i < count; i += 4) {
-        const auto* cells = states[side].cells + i;
-        const auto a = wasm_u16x8_narrow_i32x4(bytes(wasm_v128_load(cells)), bytes(wasm_v128_load(cells + 1)));
-        const auto b = wasm_u16x8_narrow_i32x4(bytes(wasm_v128_load(cells + 2)), bytes(wasm_v128_load(cells + 3)));
+        const auto* row = cells(side) + i;
+        const auto a = wasm_u16x8_narrow_i32x4(bytes(wasm_v128_load(row)), bytes(wasm_v128_load(row + 1)));
+        const auto b = wasm_u16x8_narrow_i32x4(bytes(wasm_v128_load(row + 2)), bytes(wasm_v128_load(row + 3)));
         wasm_v128_store(image + i * 4, wasm_u8x16_narrow_i16x8(a, b));
     }
 #else
     for (int i = 0; i < count; ++i) {
-        const Cell& cell = states[side].cells[i];
+        const Cell& cell = cells(side)[i];
         const float fields[] = {cell.v, cell.c, cell.ice, cell.rain};
         for (int j = 0; j < 4; ++j) image[i * 4 + j] = static_cast<unsigned char>(clamp(fields[j]) * 255 + .5f);
     }
@@ -455,10 +484,10 @@ const float* weather_projection(int w, int h, int d, int section, int slice) {
     for (int row = 0; row < rows; ++row) for (int x = 0; x < w; ++x) {
         const int layer = section ? slice : (d == 1 ? 0 : row);
         const int y = section || d == 1 ? row : 0;
-        Cell value = states[side].cells[(layer * h + y) * w + x];
+        Cell value = cells(side)[(layer * h + y) * w + x];
         if (!section && d > 1) {
             for (int level = 1; level < h; ++level) {
-                const Cell cell = states[side].cells[(layer * h + level) * w + x];
+                const Cell cell = cells(side)[(layer * h + level) * w + x];
                 value.v = max(value.v, cell.v);
                 value.c = max(value.c, cell.c);
                 value.ice = max(value.ice, cell.ice);
