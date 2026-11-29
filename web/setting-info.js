@@ -3,7 +3,7 @@ const boundaryLayer = ['National Weather Service · Planetary Boundary Layer', '
 const soundings = ['NOAA · Skew-T Plots', 'https://www.noaa.gov/jetstream/upperair/skew-t-plots'];
 const inversion = ['National Weather Service · Temperature Inversions', 'https://www.weather.gov/source/zhu/ZHU_Training_Page/Miscellaneous/inversion/inversion.html'];
 const surfaceHeating = ['NASA · Climate and Earth’s Energy Budget', 'https://science.nasa.gov/earth/earth-observatory/climate-and-earths-energy-budget/'];
-const heatingPatches = ['AGU · Surface Heating and Shallow Cumulus', 'https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2024MS004658'];
+const heatingPatches = ['NOAA Research Library · Surface Heating and Shallow Cumulus', 'https://repository.library.noaa.gov/view/noaa/71503'];
 
 const details = {
   lift: [
@@ -14,7 +14,7 @@ const details = {
   moisture: [
     'Evaporation transfers liquid water from wet surfaces into the air as vapour. Water also enters the air through transpiration from plants.',
     'Higher values supply more vapour at the ground for the same heating and wetness. The lab represents surface evaporation with a relative rate.',
-    ['USGS · The Water Cycle', 'https://www.usgs.gov/water-science-school/water-cycle'],
+    ['NOAA · Evaporation and the Water Cycle', 'https://www.nwrfc.noaa.gov/info/water_cycle/hydrology.cgi'],
   ],
   sourceCycle: [
     'As Earth rotates, sunlight and surface heating follow a roughly 24-hour cycle. Heating usually peaks during daylight and weakens at night.',
@@ -109,7 +109,7 @@ const details = {
   rain: [
     'Precipitation efficiency describes how much available cloud moisture reaches the surface as precipitation. Some falls out, and some evaporates on the way down.',
     'Higher values turn more cloud water and ice into falling precipitation. The slider controls conversion inside the cloud. The amount that reaches the ground emerges from the simulation.',
-    ['AGU · Convective Precipitation Efficiency Observed in the Tropics', 'https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2019GL085031'],
+    ['Monash University · Convective Precipitation Efficiency Observed in the Tropics (PDF)', 'https://singh.sci.monash.edu/papers/Narsey_2019_precip_efficiency.pdf'],
   ],
   convectionFeedback: [
     'Rising air cools as it expands. Condensation releases latent heat, which can increase buoyancy and strengthen an updraft.',
