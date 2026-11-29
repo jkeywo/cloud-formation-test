@@ -111,15 +111,16 @@ async function checkPresets(page) {
   const slot = name => page.getByRole('button', { name, exact: true });
   await page.locator('#size').selectOption('32');
   for (const [key, value] of Object.entries({ mixing: .045, condensation: .21, evaporation: .17, rain: .5,
-    convectionFeedback: .50, cloudBase: .19, opacity: 2.6 })) {
+    convectionFeedback: .50, latentHeat: .20, opacity: 2.6 })) {
     await page.locator('#' + key).fill(String(value));
   }
   for (const name of ['cumulus', 'stratus', 'stratocumulus', 'storm', 'cirrus']) {
     await selectScenario(page, name);
     const settings = await page.evaluate(() => cloudFormationTest.settings().parameters);
-    const { mixing, condensation, evaporation, rain, convectionFeedback, cloudBase, opacity } = settings;
-    assert.deepEqual([mixing, condensation, evaporation, rain, convectionFeedback, cloudBase, opacity],
-      [.045, .21, .17, .5, .50, .19, 2.6]);
+    const { mixing, condensation, evaporation, rain, convectionFeedback, latentHeat, opacity } = settings;
+    assert.deepEqual([mixing, condensation, evaporation, rain, convectionFeedback, latentHeat, opacity],
+      [.045, .21, .17, .5, .50, .20, 2.6]);
+    assert.ok(!Object.hasOwn(settings, 'cloudBase'));
     const initial = await snapshot(page);
     await advance(page, 60);
     const evolved = await snapshot(page);
@@ -253,21 +254,25 @@ async function checkLegacySettings(page, url) {
       view: 'satellite', volumeView: 'section', worldMode: 'edges', size: 1024, volumeSize: 32,
       seed: 17, field: 'vapour',
       slots: [
-        { section: { lift: 2.23 }, wrapped: { lift: 1.73, moisture: .004 }, brush: { kind: 1 } },
+        { section: { lift: 2.23 }, wrapped: {
+          lift: 1.73, moisture: .004, convectionFeedback: .35, cloudBase: .25,
+        }, brush: { kind: 1 } },
         { section: { moisture: .025 }, satellite: { moisture: .012 }, scenario: 'storm' },
       ],
     }));
   });
   await open(page, url + '?volume=0');
-  assert.equal(await page.locator('#world-mode, #brush-tool, #pin-tool').count(), 0);
+  assert.equal(await page.locator('#world-mode, #brush-tool, #pin-tool, #cloudBase').count(), 0);
   assert.equal(await page.locator('#section').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('#lift').inputValue(), '1.73');
   assert.equal(await page.locator('#moisture').inputValue(), '0.004');
+  assert.equal(await page.locator('#convectionFeedback').inputValue(), '0.35');
+  assert.equal(await page.locator('#latentHeat').inputValue(), '0.35');
   assert.equal(await page.locator('#size').inputValue(), '32');
   assert.equal(await page.locator('#seed').inputValue(), '17');
   assert.equal(await page.locator('#field').inputValue(), 'vapour');
   await page.getByRole('button', { name: 'Preset 2', exact: true }).click();
-  assert.equal(await page.locator('#lift').inputValue(), '1.03');
+  assert.equal(await page.locator('#lift').inputValue(), '0.79');
   await page.getByRole('button', { name: 'Preset 1', exact: true }).click();
   await page.locator('#lift').fill('1.67');
   await page.reload();

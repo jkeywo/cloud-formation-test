@@ -138,8 +138,9 @@ void tick_scalar(int w, int h, int d) {
     const float layerStep = 11.f / float(h - 1), halfLayer = .5f / (h - 1);
     const float mixing = p[9] * .18f, diffusion = .009f + p[9] * .065f;
     const float inversionWarmth = p[32];
+    const float inversionStrength = clamp(inversionWarmth / .28f);
+    auto transmission = [=](float level) { return 1 - (1 - clamp(level)) * inversionStrength; };
     const float airBuoyancy = 1.5f - p[15];
-    const float warmAnomaly = (.025f + p[24] * .105f) * clamp(p[12] * .45f);
     for (int z = 0; z < d; ++z) for (int y = 0; y < h; ++y) {
         const auto* center = row(y, z);
         const auto* north = row(y, z - 1);
@@ -148,18 +149,18 @@ void tick_scalar(int w, int h, int d) {
         const auto* above = row(y - 1, z);
         auto* target = next + (z * h + y) * w;
         const float altitude = 1.0f - float(y) / (h - 1);
-        const float cap = clamp((p[16] - altitude) * 11 + .45f);
-        const float cold = clamp((altitude - p[18] - p[17] * .19f) * 7);
-        const float aboveFreezing = clamp((p[18] + p[17] * .19f - altitude) * 7);
-        const float cloudLayer = clamp((altitude - p[35]) * 24);
-        const float ground = clamp(1 - altitude * 9);
-        const float lowerInversion = .12f + .88f * clamp((p[16] - (altitude - halfLayer)) * 11 + .45f);
-        const float upperInversion = .12f + .88f * clamp((p[16] - (altitude + halfLayer)) * 11 + .45f);
-        const float belowCap = clamp((p[16] - altitude) * 11 + .45f + layerStep);
-        const float aboveCap = clamp((p[16] - altitude) * 11 + .45f - layerStep);
+        const float inversionLevel = (p[16] - altitude) * 11 + .45f;
+        const float cap = transmission(inversionLevel);
+        const float inversionHeating = (1 - clamp(inversionLevel)) * inversionWarmth;
+        const float saturation = .78f + p[17] * .16f - p[13] * altitude * .73f + inversionHeating;
+        const float freezingOffset = altitude - p[18] - p[17] * .19f - inversionHeating * .60f;
+        const float lowerInversion = .12f + .88f * transmission((p[16] - (altitude - halfLayer)) * 11 + .45f);
+        const float upperInversion = .12f + .88f * transmission((p[16] - (altitude + halfLayer)) * 11 + .45f);
+        const float belowCap = transmission(inversionLevel + layerStep);
+        const float aboveCap = transmission(inversionLevel - layerStep);
         const float aboveAltitude = y > 0 ? 1.f - float(y - 1) / (h - 1) : 1.f;
         const float overheadSaturation = clamp(.78f + p[17] * .16f - p[13] * aboveAltitude * .73f
-            + (1 - aboveCap) * inversionWarmth + clamp(1 - aboveAltitude * 9) * .19f, .09f, 1.f);
+            + (1 - clamp(inversionLevel - layerStep)) * inversionWarmth, .09f, 1.f);
         for (int x = 0; x < w; ++x) {
             const Cell& a = center[x];
             const Cell& left = center[(x - 1) & (w - 1)];
@@ -186,10 +187,9 @@ void tick_scalar(int w, int h, int d) {
             const float eastFlux = face(a.phase, right.phase);
             const float northFlux = face(near.layerOffset, a.layerOffset);
             const float southFlux = face(a.layerOffset, far.layerOffset);
-            // Warm patches rise relative to their surroundings. The cooler air descends,
-            // so the entire capped layer is not fed by a uniform upward current.
+            // Heat anomalies and pressure differences drive air through each vertical face.
             auto vertical = [&](const Cell& below, const Cell& above, float inversion) {
-                const float anomaly = (below.lift + above.lift) * .5f - warmAnomaly;
+                const float anomaly = (below.lift + above.lift) * .5f;
                 const float response = (anomaly >= 0 ? 1.35f : 1.f) - p[15];
                 return clamp(anomaly * response * inversion * .9f
                     + (below.forcing - above.forcing) * .10f - (below.rain + above.rain) * .06f, -.14f, .14f);
@@ -219,7 +219,8 @@ void tick_scalar(int w, int h, int d) {
             if (y == h - 1) {
                 const auto [heat, wetness] = surface_input(w, d, x, z, supply);
                 localLift += (1 - localLift) * p[12] * .035f * heat;
-                vapour += max(0, 1 - vapour) * p[8] * wetness * (.35f + heat * 1.1f);
+                const float surfaceSaturation = clamp(saturation + localLift * .14f, .09f, 1.f);
+                vapour += max(0, surfaceSaturation - vapour) * p[8] * wetness * (.35f + heat * 1.1f);
             }
             float pressure = a.forcing, vx = a.phase, vz = a.layerOffset;
             const float mean = (left.forcing + right.forcing + near.forcing + far.forcing) * .25f;
@@ -227,20 +228,21 @@ void tick_scalar(int w, int h, int d) {
             const float risingAbove = y > 0 ? down.lift * aboveCap : 0;
             const float verticalDivergence = (risingAbove - risingBelow) * airBuoyancy;
             const float divergence = right.phase - left.phase + far.layerOffset - near.layerOffset
-                + p[27] * verticalDivergence * .65f;
+                + verticalDivergence * (.55f * .65f);
             pressure += .16f * (mean - pressure) - divergence * .09f + (.5f - pressure) * .006f;
             vx += (left.forcing - right.forcing) * .15f + (.5f - vx) * .012f;
             vz += (near.forcing - far.forcing) * .15f + (.5f - vz) * .012f;
             vapour = max(0, vapour);
             float cloud = max(0, water.cloud);
             float ice = max(0, water.ice);
-            const float heatEffect = localLift * .14f - max(0, uy) * .36f * p[27];
-            const float liquidSaturation = clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
-                + (1 - cap) * inversionWarmth + ground * .19f, .09f, 1.f);
+            const float heatEffect = localLift * .14f - uy * .36f * p[27];
+            const float liquidSaturation = clamp(saturation + heatEffect, .09f, 1.f);
+            const float fromFreezing = freezingOffset - heatEffect * .60f;
+            const float cold = clamp(fromFreezing * 7), aboveFreezing = clamp(-fromFreezing * 7);
             const float iceSaturation = liquidSaturation * (1 - .18f * cold);
             const float liquidExcess = vapour - liquidSaturation, iceExcess = vapour - iceSaturation;
-            const float toLiquid = max(0, liquidExcess) * p[10] * cloudLayer * (1 - cold);
-            const float toIce = max(0, iceExcess) * p[10] * cloudLayer * cold;
+            const float toLiquid = max(0, liquidExcess) * p[10] * (1 - cold);
+            const float toIce = max(0, iceExcess) * p[10] * cold;
             const float condensed = toLiquid + toIce;
             vapour -= condensed;
             cloud += toLiquid;
@@ -249,20 +251,15 @@ void tick_scalar(int w, int h, int d) {
             const float melt = ice * aboveFreezing * .035f;
             cloud += melt - freeze;
             ice += freeze - melt;
-            const float drying = max(0, -liquidExcess) * p[11];
-            const float retainedCloud = cloud * cloudLayer;
-            const float retainedIce = ice * cloudLayer;
-            const float dryCloud = min(retainedCloud, drying);
-            const float lostCloud = cloud - retainedCloud + dryCloud;
-            const float iceDrying = max(0, -iceExcess) * p[11];
-            const float lostIce = ice - retainedIce + min(retainedIce, iceDrying * .55f);
+            const float lostCloud = min(cloud, max(0, -liquidExcess) * p[11]);
+            const float lostIce = min(ice, max(0, -iceExcess) * p[11] * .55f);
             cloud -= lostCloud;
             ice -= lostIce;
             vapour += lostCloud + lostIce;
-            localLift += p[27] * .30f * (condensed - lostCloud - lostIce);
+            localLift += p[26] * .30f * (condensed - lostCloud - lostIce);
             const float precip = max(0, cloud - (.24f - .15f * p[20])) * p[20] * .18f;
             const float icePrecip = max(0, ice - .20f) * p[20] * .075f;
-            const float rainLoss = min(rain, max(0, liquidSaturation - vapour) * .07f);
+            const float rainLoss = rain * max(0, liquidSaturation - vapour) * .36f;
             target[x] = {max(0, vapour + rainLoss), max(0, cloud - precip), max(0, ice - icePrecip),
                 max(0, rain + precip + icePrecip - rainLoss), clamp(localLift, -1.f),
                 clamp(pressure), clamp(vx), clamp(vz)};

@@ -9,35 +9,35 @@ const captions = {
   lift: 'Solar ground heating',
   gradient: 'Saturation decrease with height',
   opacity: 'Cloud opacity',
-  stability: 'Atmospheric stability',
+  stability: 'Buoyancy damping',
   cap: 'Inversion height',
   temperature: 'Air temperature offset',
   freezing: 'Reference freezing level',
-  rain: 'Precipitation efficiency',
+  rain: 'Precipitation formation',
   moistureHeight: 'Initial moist-layer altitude',
   moistureDepth: 'Initial moist-layer half-thickness',
-  sourceCycle: 'Day–night cycle duration',
+  sourceCycle: 'Heating cycle duration',
   thermalVariation: 'Surface heating contrast',
-  convectionFeedback: 'Moist convection feedback',
+  convectionFeedback: 'Expansion cooling',
+  latentHeat: 'Latent heat exchange',
   thermalScale: 'Surface heating patch scale',
   inversionStrength: 'Inversion strength',
   boundaryHumidity: 'Boundary-layer relative humidity',
   freeHumidity: 'Free-atmosphere relative humidity',
   layerHumidity: 'Initial moist-layer humidity',
   layerVariation: 'Initial moist-layer humidity contrast',
-  cloudBase: 'Minimum cloud altitude',
 };
 
-const percentageControls = new Set(['cloudBase', 'cap', 'freezing', 'moistureHeight', 'moistureDepth',
+const percentageControls = new Set(['cap', 'freezing', 'moistureHeight', 'moistureDepth',
   'boundaryHumidity', 'freeHumidity', 'layerHumidity']);
 const relativeControls = new Set(['moisture', 'mixing', 'condensation', 'evaporation', 'lift', 'gradient',
-  'stability', 'rain', 'thermalVariation', 'convectionFeedback', 'inversionStrength', 'layerVariation']);
+  'stability', 'rain', 'thermalVariation', 'convectionFeedback', 'latentHeat', 'inversionStrength', 'layerVariation']);
 const percent = fraction => `${Number((100 * fraction).toFixed(1))}%`;
 
 function display(name, value, min, max, unit) {
   if (percentageControls.has(name)) return percent(value);
   if (relativeControls.has(name)) return percent((value - min) / (max - min));
-  if (name === 'thermalScale') return `${value} patches across`;
+  if (name === 'thermalScale') return `${value} per width`;
   if (name === 'temperature' && value > 0) return '+' + value;
   return value + unit;
 }
@@ -48,7 +48,7 @@ export function buildWeatherControls(panel, { preset, update }) {
     ['Initial moisture', ['boundaryHumidity', 'freeHumidity', 'layerHumidity', 'layerVariation',
       'moistureHeight', 'moistureDepth']],
     ['Atmospheric profile', ['temperature', 'gradient', 'stability', 'cap', 'inversionStrength', 'freezing']],
-    ['Cloud processes', ['mixing', 'condensation', 'evaporation', 'rain', 'convectionFeedback', 'cloudBase']],
+    ['Air and cloud processes', ['mixing', 'convectionFeedback', 'latentHeat', 'condensation', 'evaporation', 'rain']],
     ['Appearance', ['opacity']],
   ];
   const scale = document.createElement('p');

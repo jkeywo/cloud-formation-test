@@ -43,9 +43,13 @@ fn index(x: i32, y: i32, z: i32, dims: vec3i) -> u32 {
     let column = x & (dims.x - 1);
     return u32((layer * dims.y + row) * dims.x + column);
 }
+fn transmission(level: f32) -> f32 {
+    return 1 - (1 - unit(level)) * unit(p(32) / .28);
+}
+
 fn verticalFlux(below: Cell, above: Cell, height: f32) -> f32 {
-    let inversion = .12 + .88 * unit((p(16) - height) * 11 + .45);
-    let anomaly = (below.air.x + above.air.x) * .5 - (.025 + p(24) * .105) * unit(p(12) * .45);
+    let inversion = .12 + .88 * transmission((p(16) - height) * 11 + .45);
+    let anomaly = (below.air.x + above.air.x) * .5;
     let response = select(1.,1.35,anomaly >= 0) - p(15);
     return clamp(anomaly * response * inversion * .9
         + (below.air.y - above.air.y) * .10 - (below.water.w + above.water.w) * .06, -.14, .14);
@@ -61,8 +65,11 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     let z = xyz.z;
     let altitude = 1 - f32(y) / f32(dims.y - 1);
     let layerStep = 11. / f32(dims.y - 1);
-    let cap = unit((p(16) - altitude) * 11 + .45);
-    let cold = unit((altitude - p(18) - p(17) * .19) * 7);
+    let inversionLevel = (p(16) - altitude) * 11 + .45;
+    let cap = transmission(inversionLevel);
+    let inversionHeating = (1 - unit(inversionLevel)) * p(32);
+    let saturation = .78 + p(17) * .16 - p(13) * altitude * .73 + inversionHeating;
+    let freezingOffset = altitude - p(18) - p(17) * .19 - inversionHeating * .60;
     let i = index(x, y, z, dims);
     let a = previous[i];
     let west = previous[index(x - 1,y,z,dims)];
@@ -98,7 +105,6 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
         - flux(vec4f(vec3f(upper),upper * .65 - select(0,.30,y > 0)),a.water,down)
         + vec4f(vec3f(.009 + p(9) * .065),0) *
             (west.water + east.water + north.water + south.water + up + down - 6 * a.water);
-    let ground = unit(1 - altitude * 9);
     var vapour = water.x;
     let nxHeat = previous[index(x + select(-1,1,ux < 0),y,z,dims)].air.x;
     let nzHeat = previous[index(x,y,z + select(-1,1,uz < 0),dims)].air.x;
@@ -106,6 +112,15 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     let heat = a.air.x;
     var localLift = (heat + wx * (nxHeat - heat) + wy * (nyHeat - heat) + abs(uz) * .45 * (nzHeat - heat)
         + mixAmount * (below.air.x + above.air.x - 2 * heat)) * .988;
+    if (a.water.y > 0) {
+        let aboveAltitude = 1 - f32(max(0,y - 1)) / f32(dims.y - 1);
+        let aboveCap = unit(inversionLevel - layerStep);
+        let overheadSaturation = clamp(.78 + p(17) * .16 - p(13) * aboveAltitude * .73
+            + (1 - aboveCap) * p(32), .09, 1);
+        let skyExposure = select(1 - unit((down.y + down.z) * 8),1,y == 0);
+        let dryAir = select(1 - unit(down.x / overheadSaturation),1,y == 0);
+        localLift -= .020 * unit(a.water.y * 8) * skyExposure * (.18 + .82 * dryAir);
+    }
     if (y == dims.y - 1) {
         let u = f32(x) / f32(dims.x);
         let v = f32(z) / f32(dims.z);
@@ -120,13 +135,14 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
         }
         localLift += (1 - localLift) * p(12) * .035 * heatInput;
         let wetness = .4 + .6 * evolvingNoise(u * 5,v * 5,seed ^ 19237u,5,p(34),.15);
-        vapour += max(0,1 - vapour) * p(8) * wetness * (.35 + heatInput * 1.1);
+        let surfaceSaturation = clamp(saturation + localLift * .14, .09, 1);
+        vapour += max(0,surfaceSaturation - vapour) * p(8) * wetness * (.35 + heatInput * 1.1);
     }
     let mean = (left.y + right.y + near.y + far.y) * .25;
-    let risingBelow = select(0,below.air.x * unit((p(16) - altitude) * 11 + .45 + layerStep),y < dims.y - 1);
-    let risingAbove = select(0,above.air.x * unit((p(16) - altitude) * 11 + .45 - layerStep),y > 0);
+    let risingBelow = select(0,below.air.x * transmission(inversionLevel + layerStep),y < dims.y - 1);
+    let risingAbove = select(0,above.air.x * transmission(inversionLevel - layerStep),y > 0);
     let verticalDivergence = (risingAbove - risingBelow) * (1.5 - p(15));
-    let divergence = right.z - left.z + far.w - near.w + p(27) * verticalDivergence * .65;
+    let divergence = right.z - left.z + far.w - near.w + verticalDivergence * (.55 * .65);
     let pressure = a.air.y + (.16 * (mean - a.air.y) - divergence * .09 + (.5 - a.air.y) * .006);
     let vx = a.air.z + ((left.y - right.y) * .15 + (.5 - a.air.z) * .012);
     let vz = a.air.w + ((near.y - far.y) * .15 + (.5 - a.air.w) * .012);
@@ -134,46 +150,33 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     var cloud = max(0,water.y);
     var ice = max(0,water.z);
     let rain = max(0,water.w);
-    if (a.water.y > 0) {
-        let aboveAltitude = 1 - f32(max(0,y - 1)) / f32(dims.y - 1);
-        let aboveCap = unit((p(16) - altitude) * 11 + .45 - layerStep);
-        let overheadSaturation = clamp(.78 + p(17) * .16 - p(13) * aboveAltitude * .73
-            + (1 - aboveCap) * p(32) + unit(1 - aboveAltitude * 9) * .19, .09, 1);
-        let skyExposure = select(1 - unit((down.y + down.z) * 8),1,y == 0);
-        let dryAir = select(1 - unit(down.x / overheadSaturation),1,y == 0);
-        localLift -= .020 * unit(a.water.y * 8) * skyExposure * (.18 + .82 * dryAir);
-    }
-    let liquidSaturation = clamp(.78 + p(17) * .16 + (localLift * .14 - max(0,uy) * .36 * p(27))
-        - p(13) * altitude * .73 + (1 - cap) * p(32) + ground * .19, .09, 1);
+    let heatEffect = localLift * .14 - uy * .36 * p(27);
+    let liquidSaturation = clamp(saturation + heatEffect, .09, 1);
+    let fromFreezing = freezingOffset - heatEffect * .60;
+    let cold = unit(fromFreezing * 7);
     let iceSaturation = liquidSaturation * (1 - .18 * cold);
-    let cloudLayer = unit((altitude - p(35)) * 24);
     let liquidExcess = vapour - liquidSaturation;
     let iceExcess = vapour - iceSaturation;
-    let toLiquid = max(0, liquidExcess) * p(10) * cloudLayer * (1 - cold);
-    let toIce = max(0, iceExcess) * p(10) * cloudLayer * cold;
+    let toLiquid = max(0, liquidExcess) * p(10) * (1 - cold);
+    let toIce = max(0, iceExcess) * p(10) * cold;
     let condensed = toLiquid + toIce;
     vapour -= condensed;
     cloud += toLiquid;
     ice += toIce;
     let freeze = cloud * cold * .075;
-    let aboveFreezing = unit((p(18) + p(17) * .19 - altitude) * 7);
+    let aboveFreezing = unit(-fromFreezing * 7);
     let melt = ice * aboveFreezing * .035;
     cloud += melt - freeze;
     ice += freeze - melt;
-    let drying = max(0, -liquidExcess) * p(11);
-    let retainedCloud = cloud * cloudLayer;
-    let retainedIce = ice * cloudLayer;
-    let dryCloud = min(retainedCloud, drying);
-    let lostCloud = cloud - retainedCloud + dryCloud;
-    let iceDrying = max(0, -iceExcess) * p(11);
-    let lostIce = ice - retainedIce + min(retainedIce, iceDrying * .55);
+    let lostCloud = min(cloud, max(0, -liquidExcess) * p(11));
+    let lostIce = min(ice, max(0, -iceExcess) * p(11) * .55);
     cloud -= lostCloud;
     ice -= lostIce;
     vapour += lostCloud + lostIce;
-    localLift += p(27) * .30 * (condensed - lostCloud - lostIce);
+    localLift += p(26) * .30 * (condensed - lostCloud - lostIce);
     let precip = max(0, cloud - (.24 - .15 * p(20))) * p(20) * .18;
     let icePrecip = max(0,ice - .20) * p(20) * .075;
-    let rainLoss = min(rain, max(0, liquidSaturation - vapour) * .07);
+    let rainLoss = rain * max(0, liquidSaturation - vapour) * .36;
     let finalWater = vec4f(vapour + rainLoss, cloud - precip, ice - icePrecip, rain + precip + icePrecip - rainLoss);
     next[i] = Cell(max(vec4f(0),finalWater),
         clamp(vec4f(localLift,pressure,vx,vz),vec4f(-1,0,0,0),vec4f(1)));

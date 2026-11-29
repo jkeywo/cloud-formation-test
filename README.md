@@ -29,17 +29,18 @@ Heights and layer thicknesses are percentages of the simulated column. Relative 
 
 | Controls | Effect in the model |
 | --- | --- |
-| **Solar ground heating**, **Ground evaporation**, **Day–night cycle duration** | Surface heating supplies buoyancy and evaporation supplies vapour. The cycle duration changes how quickly heating varies and preserves the current phase. |
-| **Atmospheric stability**, **Inversion height**, **Inversion strength** | Greater stability damps vertical motion. A lower inversion limits the depth of thermals. A stronger inversion raises the temperature of the air above it, which makes saturation harder there. |
+| **Solar ground heating**, **Ground evaporation**, **Heating cycle duration** | Surface heating supplies buoyancy. Evaporation supplies vapour according to the ground wetness and how far the surface air is from saturation. The cycle duration sets how quickly the surface forcing changes. |
+| **Buoyancy damping**, **Inversion height**, **Inversion strength** | Greater damping weakens vertical motion. A lower inversion limits the depth of thermals. A stronger inversion warms the air and reduces updrafts through it. Zero strength switches off both effects. |
 | **Initial moisture** | The boundary-layer and free-atmosphere relative humidity set the starting moisture profile. The readouts use liquid-water saturation as the reference. The moist-layer controls describe an optional layer within that profile. Restart applies the profile. |
-| **Air temperature offset**, **Reference freezing level**, **Minimum cloud altitude** | Warmer air needs more vapour to saturate and raises the onset of ice formation. The freezing-level control moves that transition. Minimum cloud altitude sets the numerical lower bound for visible cloud. |
-| **Condensation rate**, **Cloud evaporation rate**, **Precipitation efficiency** | The first two set how quickly vapour and cloud water change phase. Precipitation efficiency controls the conversion of cloud into falling precipitation. |
+| **Air temperature offset**, **Saturation decrease with height**, **Reference freezing level** | Warmer air needs more vapour to saturate. The saturation gradient approximates the effect of cooler air aloft. The reference freezing level gives the baseline for the transition toward ice, which also depends on local heating and cooling. |
+| **Expansion cooling**, **Latent heat exchange** | Expansion cooling strengthens cooling in rising air and compression warming in sinking air. Latent heat exchange sets how strongly condensation warms and evaporation cools the air. |
+| **Turbulent mixing**, **Condensation rate**, **Cloud evaporation rate**, **Precipitation formation** | Mixing exchanges water and heat between nearby cells. Condensation and cloud evaporation set how quickly vapour and condensed water change phase. Precipitation formation controls the conversion of suspended cloud into falling precipitation. |
 
 ## Cloud scenarios
 
 | Scenario | Try adjusting |
 | --- | --- |
-| Cumulus | Seeded surface heating creates thermals that peak at different times. Adjust **Surface heating contrast** to compare local thermals with broad heating. **Moist convection feedback** controls cooling in rising air and the heat exchange from condensation and evaporation. |
+| Cumulus | Seeded surface heating creates thermals that peak at different times. Adjust **Boundary-layer relative humidity** and **Expansion cooling** to see how much ascent the air needs to reach saturation. |
 | Stratus | A moist layer in a stable atmosphere develops into a deck with clear air below it. Adjust **Inversion height** and **Initial moist-layer altitude** to change where the deck develops. |
 | Stratocumulus | A moist low layer beneath drier air develops a broken deck under weak surface heating. Cooling at exposed cloud tops drives descending air. |
 | Cumulonimbus | Strong surface heating and low stability support deep convection. Cold air aloft supports ice, and rain falls beneath. |
@@ -49,7 +50,7 @@ The 3D automaton updates pressure from local convergence and accelerates air dow
 
 Exposed liquid cloud tops lose heat through a local approximation of longwave radiation. Cloud directly overhead shields the layer below, and moist overlying air reduces the cooling. The model carries the resulting colder air in the same heat field as solar warming. The rule applies across all scenarios. [Cloud-topped boundary layers](https://www.weather.gov/media/zhu/ZHU_Training_Page/clouds/planetary_boundary_layer/2.4_cloudy_bl.pdf)
 
-Liquid water and ice have separate saturation thresholds. Below the minimum cloud altitude, moisture stays as vapour and cloud mixed downward evaporates. Cloud can form higher up wherever the air saturates. The **Vapour** view shows the moisture field.
+Cloud forms wherever the local vapour content exceeds the saturation threshold for liquid water or ice. A rising parcel can cool to its dew point and form an elevated base. Saturated air at ground level can form fog. The thresholds use a simplified temperature and saturation profile in model units. The **Vapour** view shows the otherwise invisible moisture field. [NOAA · How Clouds Form](https://www.noaa.gov/jetstream/clouds/how-clouds-form) · [National Weather Service · Humidity](https://www.weather.gov/lmk/humidity)
 
 Heating patches and surface wetness evolve by blending seeded noise fields over simulation time. Wrapped surface noise stays continuous across both horizontal seams. Rendered cloud texture also moves with the simulation clock and freezes when paused.
 

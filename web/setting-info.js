@@ -4,6 +4,7 @@ const soundings = ['NOAA · Skew-T Plots', 'https://www.noaa.gov/jetstream/upper
 const inversion = ['National Weather Service · Temperature Inversions', 'https://www.weather.gov/source/zhu/ZHU_Training_Page/Miscellaneous/inversion/inversion.html'];
 const surfaceHeating = ['NASA · Climate and Earth’s Energy Budget', 'https://science.nasa.gov/earth/earth-observatory/climate-and-earths-energy-budget/'];
 const heatingPatches = ['NOAA Research Library · Surface Heating and Shallow Cumulus', 'https://repository.library.noaa.gov/view/noaa/71503'];
+const parcelAscent = ['NOAA · Atmospheric Stability and Parcel Ascent', 'https://www.noaa.gov/jetstream/upperair/severe-weather'];
 
 const details = {
   lift: [
@@ -13,12 +14,12 @@ const details = {
   ],
   moisture: [
     'Evaporation transfers liquid water from wet surfaces into the air as vapour. Water also enters the air through transpiration from plants.',
-    'Higher values supply more vapour at the ground for the same heating and wetness. The lab represents surface evaporation with a relative rate.',
+    'Higher values supply more vapour for the same heating, ground wetness, and humidity deficit. Evaporation slows as air at the surface approaches saturation.',
     ['NOAA · Evaporation and the Water Cycle', 'https://www.nwrfc.noaa.gov/info/water_cycle/hydrology.cgi'],
   ],
   sourceCycle: [
     'As Earth rotates, sunlight and surface heating follow a roughly 24-hour cycle. Heating usually peaks during daylight and weakens at night.',
-    'The lab compresses this cycle into simulation seconds. A longer cycle gives each heating phase more ticks.',
+    'A longer cycle slows the changes in surface heating and the evolution of heating and wetness patterns. The duration is in simulation seconds.',
     surfaceHeating,
   ],
   thermalVariation: [
@@ -28,7 +29,7 @@ const details = {
   ],
   thermalScale: [
     'The horizontal size of a warm or cool surface patch affects the scale of the air currents above it.',
-    'The lab counts heating patches across its domain. Higher values mean more, smaller patches. The count is a model scale.',
+    'Sets the spatial frequency of the heating pattern across the model’s width. Higher values make hot and cool patches smaller on average.',
     heatingPatches,
   ],
   boundaryHumidity: [
@@ -43,7 +44,7 @@ const details = {
   ],
   layerHumidity: [
     'Moist layers show up on weather-balloon profiles where the dew point approaches the air temperature. Smaller separation means higher relative humidity.',
-    'Sets the starting relative humidity at the centre of an optional moist layer. A setting of zero uses the background profile. Restart to apply it.',
+    'Sets the starting relative humidity at the centre of an optional layer. Above 100% starts supersaturated relative to liquid water. Zero uses the background profile. Restart to apply it.',
     soundings,
   ],
   layerVariation: [
@@ -73,27 +74,27 @@ const details = {
   ],
   stability: [
     'In stable air, a lifted parcel tends to be cooler and denser than its surroundings and sinks back. In unstable air, a warmer parcel keeps rising.',
-    'Higher values weaken the lab’s vertical motion driven by buoyancy.',
-    ['NOAA · Atmospheric Stability and Parcel Ascent', 'https://www.noaa.gov/jetstream/upperair/severe-weather'],
+    'Higher values damp vertical motion driven by buoyancy. This is a model coefficient separate from the background temperature and saturation profiles.',
+    parcelAscent,
   ],
   cap: [
     'A temperature inversion is a layer where temperature increases with height. A capping inversion slows thermals that rise into the warmer air.',
-    'Sets the altitude of the lab’s inversion, where upward motion weakens, as a percentage of the column.',
+    'Sets where the inversion warms the air and weakens updrafts. It also sets the starting transition between boundary-layer and free-atmosphere humidity.',
     inversion,
   ],
   inversionStrength: [
     'An inversion can be described by the temperature rise through it. Warmer air aloft can make it harder for a rising parcel to stay buoyant.',
-    'Higher values increase the warmth above the lab’s inversion and raise the saturation threshold there. The increase uses model units.',
+    'Higher values warm the air above the inversion, raise its saturation threshold, and weaken updrafts through it. A setting of zero removes the inversion’s warming and damping.',
     inversion,
   ],
   freezing: [
     'The freezing level is the height where the temperature first drops below 0 °C. Liquid droplets can remain supercooled above that level.',
-    'Sets the reference height for a gradual transition toward ice formation. The air temperature offset also shifts this transition.',
+    'Sets the reference height for a gradual transition toward ice formation. The background temperature offset and local heating and cooling shift where that transition occurs.',
     ['National Weather Service · Freezing Levels and Icing', 'https://www.weather.gov/source/zhu/ZHU_Training_Page/icing_stuff/icing/icing.htm'],
   ],
   mixing: [
     'Turbulent eddies exchange air between nearby regions. Mixing drier air into a cloud can help its droplets evaporate.',
-    'Higher values exchange water between nearby cells faster and smooth sharp gradients. The slider is a relative mixing strength.',
+    'Higher values exchange moisture and heat between nearby cells faster. The model also has a small fixed amount of background diffusion.',
     boundaryLayer,
   ],
   condensation: [
@@ -107,19 +108,19 @@ const details = {
     ['Met Office · The Water Cycle', 'https://weather.metoffice.gov.uk/learn-about/weather/how-weather-works/water-cycle'],
   ],
   rain: [
-    'Precipitation efficiency describes how much available cloud moisture reaches the surface as precipitation. Some falls out, and some evaporates on the way down.',
-    'Higher values turn more cloud water and ice into falling precipitation. The slider controls conversion inside the cloud. The amount that reaches the ground emerges from the simulation.',
-    ['Monash University · Convective Precipitation Efficiency Observed in the Tropics (PDF)', 'https://singh.sci.monash.edu/papers/Narsey_2019_precip_efficiency.pdf'],
+    'Cloud droplets and ice particles can grow large enough to fall. Some of that precipitation evaporates before it reaches the ground.',
+    'Higher values convert more suspended droplets and ice into falling precipitation. The amount that reaches the ground also depends on how dry the air underneath is.',
+    ['NOAA · Precipitation', 'https://www.noaa.gov/jetstream/atmosphere/precipitation'],
   ],
   convectionFeedback: [
-    'Rising air cools as it expands. Condensation releases latent heat, which can increase buoyancy and strengthen an updraft.',
-    'One model slider strengthens expansion cooling, heat exchange during phase changes, and the pressure response to rising air.',
-    ['National Weather Service · Thunderstorm Development', 'https://www.weather.gov/fgz/SevereWeather'],
+    'Air expands and cools as it rises into lower pressure. Sinking air is compressed and warms. As a moist parcel cools toward its dew point, droplets can form.',
+    'Higher values strengthen the model’s cooling in rising air and warming in sinking air.',
+    parcelAscent,
   ],
-  cloudBase: [
-    'Real cloud bases often form where lifted air cools to saturation. Fog can form at ground level when air there is saturated.',
-    'This model setting sets a lower altitude limit for cloud water and ice. Saturation still governs where clouds develop above it.',
-    cloudFormation,
+  latentHeat: [
+    'Condensation and deposition release heat to the air. Evaporation and sublimation take up heat. Heating from condensation can strengthen an updraft.',
+    'Higher values strengthen the temperature changes when vapour becomes cloud water or ice and when it returns to vapour.',
+    ['National Weather Service · Thunderstorm Development', 'https://www.weather.gov/fgz/SevereWeather'],
   ],
   opacity: [
     'In nature, cloud optical depth describes how much light a cloud blocks along a path through it.',

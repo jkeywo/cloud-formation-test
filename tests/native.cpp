@@ -37,7 +37,6 @@ float* reset() {
     p[16] = .98f;
     p[18] = .6f;
     p[31] = 9;
-    p[35] = .045f;
     for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) cell(x, y, z)[5] = cell(x, y, z)[6] = cell(x, y, z)[7] = .5f;
     return p;
@@ -81,37 +80,62 @@ int main() {
           "Evaporation and solar heating enter at the bottom layer");
 
     p = reset();
-    p[10] = .5f;
-    p[35] = .15f;
-    cell(3, height - 1, 1)[0] = 1.8f;
-    cell(3, height - 1, 1)[1] = .3f;
-    cell(3, height - 1, 1)[2] = .2f;
-    cell(3, height - 4, 1)[0] = 1.8f;
+    p[12] = 2;
+    p[24] = 1;
+    for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) cell(x, y, z)[0] = .5f;
     weather_tick();
-    check(cell(3, height - 1, 1)[1] == 0 && cell(3, height - 1, 1)[2] == 0 &&
-          cell(3, height - 1, 1)[0] > 1.8f && cell(3, height - 4, 1)[1] > .2f,
-          "Moist air forms cloud aloft and near-surface condensate returns to vapour");
+    check(cell(3, height - 1, 1)[0] == .5f && cell(3, 0, 1)[0] == .5f,
+          "A calm start has no downward airflow before the surface heats the air");
 
-    auto cloudProfile = [](float base, float rainEfficiency, float inversionStrength) {
+    auto saturationProfile = [](float temperature, float vapour) {
+        auto* params = reset();
+        params[10] = 1;
+        params[13] = .65f;
+        params[17] = temperature;
+        for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) cell(x, y, z)[0] = vapour;
+        weather_tick();
+        return std::array{cell(3, height - 1, 1)[1], cell(3, height - 4, 1)[1]};
+    };
+    const auto mild = saturationProfile(0, .65f);
+    const auto warmer = saturationProfile(.6f, .65f);
+    const auto cooler = saturationProfile(-.9f, .65f);
+    const auto drier = saturationProfile(-.9f, .5f);
+    check(mild[0] == 0 && mild[1] > .05f && warmer[1] == 0,
+          "At the same vapour content, cooler air aloft saturates first");
+    check(cooler[0] > 0 && drier[0] == 0, "The surface can develop fog when cool, moist air reaches saturation");
+
+    auto surfaceEvaporation = [](float vapour) {
+        auto* params = reset();
+        params[8] = .02f;
+        for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) cell(x, y, z)[0] = vapour;
+        weather_tick();
+        return cell(3, height - 1, 1)[0] - vapour;
+    };
+    const float drySurface = surfaceEvaporation(.2f);
+    const float humidSurface = surfaceEvaporation(.65f);
+    check(drySurface > humidSurface && humidSurface > 0 && std::abs(surfaceEvaporation(.78f)) < 1e-6f,
+          "Surface evaporation weakens as air moistens and stops at saturation");
+
+    auto cloudProfile = [](float precipitation, float inversionStrength) {
         auto* params = reset();
         params[10] = 1;
         params[16] = 4.f / 7;
-        params[20] = rainEfficiency;
+        params[20] = precipitation;
         params[32] = inversionStrength;
-        params[35] = base;
         cell(3, 3, 1)[0] = 1.8f;
         cell(3, 6, 1)[0] = 1.8f;
         weather_tick();
         return std::array{cell(3, 3, 1)[1], cell(3, 3, 1)[3], cell(3, 6, 1)[1]};
     };
-    const auto fair = cloudProfile(.20f, 0, 0);
-    const auto rainy = cloudProfile(.20f, 1, 0);
-    const auto raised = cloudProfile(.65f, 0, 0);
-    const auto inverted = cloudProfile(.20f, 0, .30f);
-    check(fair[0] > .5f && raised[0] == 0, "A higher condensation level moves the lowest possible cloud base up");
-    check(rainy[1] > fair[1] && rainy[0] < fair[0] && rainy[2] == 0,
-          "Higher precipitation efficiency makes rain without lowering the cloud base");
-    check(inverted[0] < fair[0] && inverted[2] == 0, "A stronger warm inversion reduces condensation there");
+    const auto fair = cloudProfile(0, 0);
+    const auto rainy = cloudProfile(1, 0);
+    const auto inverted = cloudProfile(0, .30f);
+    check(fair[0] > .5f && rainy[1] > fair[1] && rainy[0] < fair[0],
+          "Stronger precipitation formation transfers cloud water to rain");
+    check(inverted[0] < fair[0] && inverted[2] == fair[2], "A warmer inversion reduces condensation above its base");
 
     auto cloudTopHeat = [](bool liquid, bool sheltered, float overheadVapour) {
         reset();
@@ -142,6 +166,15 @@ int main() {
     weather_tick();
     check(std::abs(cell(3, height - 1, 1)[3] - .35f) < 1e-6f && cell(3, 0, 1)[3] == 0,
           "Rain drains into the ground without wrapping vertically");
+
+    p = reset();
+    cell(3, 2, 1)[3] = .5f;
+    weather_tick();
+    const float waterAbove = cell(3, 2, 1)[0] + cell(3, 2, 1)[3];
+    const float waterBelow = cell(3, 3, 1)[0] + cell(3, 3, 1)[3];
+    check(cell(3, 3, 1)[0] > 0 && cell(3, 3, 1)[3] > 0 &&
+          std::abs(waterAbove + waterBelow - .5f) < 1e-6f,
+          "Rain loses water to vapour as it falls through dry air");
 
     auto surfaceHeat = [](float noiseTime) {
         auto* params = reset();
