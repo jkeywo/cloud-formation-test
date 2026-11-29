@@ -22,15 +22,16 @@ export async function createGpu(canvas, onLost) {
     }
     const [computeModule, renderModule, projectModule, packModule, orbitModule] = await Promise.all(
       ['./weather.wgsl', './render.wgsl', './project.wgsl', './orbit-pack.wgsl', './orbit-render.wgsl'].map(shader));
-    const computePipeline = (module, entryPoint) =>
-      device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
+    const computePipeline = (module, entryPoint, constants) =>
+      device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint, constants } });
     const renderPipeline = module => device.createRenderPipelineAsync({
         layout: 'auto',
         vertex: { module, entryPoint: 'vertex' },
         fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
     });
     const [compute, render, project, pack, orbit] = await Promise.all([
-      computePipeline(computeModule, 'tick'), renderPipeline(renderModule), computePipeline(projectModule, 'project'),
+      Promise.all([0, 1, 2, 3].map(worldMode => computePipeline(computeModule, 'tick', { worldMode }))),
+      renderPipeline(renderModule), computePipeline(projectModule, 'project'),
       computePipeline(packModule, 'pack'), renderPipeline(orbitModule),
     ]);
     device.lost.then(onLost);
@@ -41,7 +42,7 @@ export async function createGpu(canvas, onLost) {
   }
 }
 
-function gpuWorlds(device, context, { compute, render, project, pack, orbit }, timing) {
+function gpuWorlds(device, context, { compute: stencils, render, project, pack, orbit }, timing) {
   const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniforms = Array.from({ length: 4 }, () => uniform(4 * weatherParameterCount));
   const inputs = Array.from({ length: 4 }, () => device.createBuffer({
@@ -62,8 +63,9 @@ function gpuWorlds(device, context, { compute, render, project, pack, orbit }, t
   }
   const group = (pipeline, buffers) => resources(pipeline, buffers.map(buffer => ({ buffer })));
 
-  function world({ state, dimensions }) {
+  function world({ state, dimensions }, sky, wrapped) {
     const [width, height, depth] = dimensions;
+    const compute = stencils[depth > 1 ? (wrapped ? 2 : 3) : Number(sky)];
     const fieldBytes = state.byteLength;
     const storage = (bytes, copy = 0) => device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | copy });
     const fields = [0, 1].map(() => storage(fieldBytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC));
@@ -79,6 +81,7 @@ function gpuWorlds(device, context, { compute, render, project, pack, orbit }, t
     const packing = texture ? fields.map(buffer => resources(pack, [{ buffer }, texture])) : null;
     const orbitGroup = texture ? resources(orbit, [texture, sampler, { buffer: pose }]) : null;
     let volumeDirty = true;
+    let projected = null;
     let side = 0;
 
     return {
@@ -86,17 +89,20 @@ function gpuWorlds(device, context, { compute, render, project, pack, orbit }, t
         if (inFlight >= 2) return false;
         const encoder = device.createCommandEncoder();
         const timer = timing && onTiming ? frameTimer(device) : null;
-        ticks.forEach(({ values, brush }, index) => {
-          device.queue.writeBuffer(uniforms[index], 0, values);
-          if (brush.length) device.queue.writeBuffer(inputs[index], 0, brush);
-          const pass = encoder.beginComputePass(timer?.computePass(index, ticks.length));
+        if (ticks.length) {
+          const pass = encoder.beginComputePass(timer?.computeWrites);
           pass.setPipeline(compute);
-          pass.setBindGroup(0, computeGroups[side][index]);
-          pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), depth);
+          ticks.forEach(({ values, brush }, index) => {
+            device.queue.writeBuffer(uniforms[index], 0, values);
+            if (brush.length) device.queue.writeBuffer(inputs[index], 0, brush);
+            pass.setBindGroup(0, computeGroups[side][index]);
+            pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), depth);
+            side ^= 1;
+          });
           pass.end();
-          side ^= 1;
-        });
-        if (ticks.length) volumeDirty = true;
+          volumeDirty = true;
+          projected = null;
+        }
         if (camera) {
           device.queue.writeBuffer(pose, 0, camera);
           if (volumeDirty) {
@@ -112,11 +118,14 @@ function gpuWorlds(device, context, { compute, render, project, pack, orbit }, t
           floats[6] = opacity;
           floats[7] = time;
           device.queue.writeBuffer(display, 0, packet);
-          const projection = encoder.beginComputePass();
-          projection.setPipeline(project);
-          projection.setBindGroup(0, projections[side]);
-          projection.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil((section || depth === 1 ? height : depth) / 8));
-          projection.end();
+          if (!projected || projected.section !== section || projected.slice !== slice) {
+            const projection = encoder.beginComputePass();
+            projection.setPipeline(project);
+            projection.setBindGroup(0, projections[side]);
+            projection.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil((section || depth === 1 ? height : depth) / 8));
+            projection.end();
+            projected = { section, slice };
+          }
         }
         const pass = encoder.beginRenderPass({
           colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }],
@@ -161,13 +170,7 @@ function frameTimer(device) {
   const readback = device.createBuffer({ size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   return {
     renderWrites: { querySet, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 },
-    computePass(index, count) {
-      if (index !== 0 && index !== count - 1) return {};
-      const timestampWrites = { querySet };
-      if (index === 0) timestampWrites.beginningOfPassWriteIndex = 0;
-      if (index === count - 1) timestampWrites.endOfPassWriteIndex = 1;
-      return { timestampWrites };
-    },
+    computeWrites: { timestampWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } },
     resolve(encoder, count) {
       const first = count ? 0 : 2;
       const bytes = (4 - first) * 8;

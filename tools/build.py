@@ -9,10 +9,11 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-EXPORTS = ["_weather_state", "_weather_parameters", "_weather_brushes", "_weather_tick", "_weather_projection"]
+EXPORTS = ["_weather_state", "_weather_parameters", "_weather_brushes", "_weather_tick", "_weather_projection",
+           "_weather_rgba", "_weather_upload_state", "_weather_prepare_wrapped"]
 
 
-def compile_wasm(output, sdk):
+def compile_wasm(output, sdk, *, simd=False):
     env = os.environ.copy()
     if sdk:
         sdk = sdk.resolve()
@@ -24,6 +25,8 @@ def compile_wasm(output, sdk):
         if compiler is None:
             raise SystemExit("Activate Emscripten 4.0.23 or pass --sdk to an installed SDK.")
         command = [compiler]
+    if simd:
+        command.append("-msimd128")
     subprocess.run(command + [
         str(ROOT / "src/weather.cpp"), "-std=c++20", "-O3", "-ffp-contract=off",
         "--no-entry", "-sSTANDALONE_WASM=1", "-sINITIAL_MEMORY=100663296",
@@ -31,11 +34,12 @@ def compile_wasm(output, sdk):
     ], check=True, env=env)
 
 
-def package(wasm):
+def package(wasm, scalar):
     web = ROOT / "web"
     assets = {path.name: path.read_text(encoding="utf-8").encode("utf-8")
               for path in web.iterdir() if path.suffix in {".js", ".css", ".wgsl"}}
     assets["cloud.wasm"] = wasm.read_bytes()
+    assets["cloud-scalar.wasm"] = scalar.read_bytes()
     digest = hashlib.sha256()
     for name, data in sorted(assets.items()):
         digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
@@ -60,10 +64,12 @@ def main():
     sdk = args.sdk or (local_sdk if (local_sdk / ".emscripten").exists() else None)
     BUILD.mkdir(exist_ok=True)
     wasm = BUILD / "cloud.wasm"
-    compile_wasm(wasm, sdk)
+    scalar = BUILD / "cloud-scalar.wasm"
+    compile_wasm(wasm, sdk, simd=True)
+    compile_wasm(scalar, sdk)
     if args.test:
         subprocess.run(["node", str(ROOT / "tests/wasm.js"), str(wasm)], check=True)
-    package(wasm)
+    package(wasm, scalar)
 
 
 if __name__ == "__main__":

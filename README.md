@@ -71,6 +71,21 @@ Run `node tests/browser.cjs --volume-touch` to test touch painting, pin editing,
 
 ### Shared-volume performance
 
+Use `node tools/benchmark.mjs build/cloud.wasm` to measure the Wasm simulation independently of browser rendering and the 60 Hz playback target. Pass multiple binaries to compare builds. The benchmark starts from the Cumulus preset with seed 1, warms up for 120 ticks, and takes the median of three runs.
+
+| World | Grid | Before (0165f91) | Optimized Wasm | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| Wrapped | 64 × 64 × 32 | 5.25 ms/tick | 0.97 ms/tick | 5.4× |
+| Wrapped | 128 × 128 × 64 | 56.93 ms/tick | 15.43 ms/tick | 3.7× |
+| Edge inflow | 64 × 64 × 32 | 3.95 ms/tick | 3.16 ms/tick | 1.3× |
+| Edge inflow | 128 × 128 × 64 | 42.16 ms/tick | 35.77 ms/tick | 1.2× |
+
+Measurements used Node.js 24 on Windows with an Intel Core Ultra 9 275HX. The Wrapped Wasm path processes four adjacent cells with SIMD. It skips cloud, ice, and rain transport where the relevant rows are empty and reuses the spatial noise samples between time slices. The CPU renderer also packs RGBA volume data in Wasm before uploading it to WebGL. Browsers without Wasm SIMD use the scalar build.
+
+In a 1320 × 880 Chrome 158 window on the same machine, the largest Wrapped Cumulus 3D view rose from **4.6 to 59.6 FPS** and from **17.3 to 59.6 simulation ticks/s** on CPU. Each four-second sample started at tick 120 with the same camera and scenario. The 60 Hz playback target limits displayed gains once it is reached.
+
+On the hardware-backed NVIDIA Blackwell WebGPU adapter, the median compute time across three batches of 120 identical-config ticks dropped from **0.106 to 0.087 ms/tick** at the largest Wrapped grid. The WebGPU pipelines compile separately for each world type and batch multiple queued ticks in a single compute pass.
+
 The 60-second Cumulonimbus check used four pinned sources, a 1320 × 880 viewport, Chrome 158 on Windows, and an Intel Core Ultra 9 275HX. The target was at least 30 FPS and 30 ticks/s on each backend. CPU measured **60.0 FPS / 60.0 ticks/s** and WebGPU measured **60.0 FPS / 60.0 ticks/s**. The p95 frame interval was 19.2 ms on CPU and 19.9 ms on WebGPU. Reproduce with `node tests/browser.cjs --volume` and `node tests/browser.cjs --volume --gpu`, with `BROWSER_CHANNEL=chrome` for the installed browser.
 
 Use the browser console to inspect settings and run a sustained benchmark:
@@ -83,7 +98,7 @@ cloudFormationTest.startBenchmark()
 cloudFormationTest.stopBenchmark()
 ```
 
-The report includes achieved simulation Hz, mean FPS, and p50/p95/p99 frame intervals. When the adapter exposes timestamp queries it also reports mean GPU compute and rendering times. GPU frame counters use completed submissions. Software-adapter results are functional checks. Use a hardware-backed browser for throughput measurements. `await cloudFormationTest.snapshot()` returns metadata and interleaved vapour and total cloud. Pass `{ full: true }` to inspect the full cell records. The first four fields are vapour, liquid cloud, ice, and rain. In 3D, the next four are heat, pressure, X velocity, and Z velocity. Pressure and velocities use `0.5` as neutral. The independent 2D worlds use these slots for local lift, seeded forcing, source phase, and moist-layer offset. GPU snapshots use explicit readback.
+The report includes achieved simulation Hz, mean FPS, and p50/p95/p99 frame intervals. CPU timings include time per simulation tick and time per frame to prepare and submit the WebGL draw. WebGPU reports compute and render pass times when timestamp queries are available. GPU frame counters use completed submissions. Software-adapter results are functional checks. Use a hardware-backed browser for throughput measurements. `await cloudFormationTest.snapshot()` returns metadata and interleaved vapour and total cloud. Pass `{ full: true }` to inspect the full cell records. The first four fields are vapour, liquid cloud, ice, and rain. In 3D, the next four are heat, pressure, X velocity, and Z velocity. Pressure and velocities use `0.5` as neutral. The independent 2D worlds use these slots for local lift, seeded forcing, source phase, and moist-layer offset. GPU snapshots use explicit readback.
 
 ## GitHub Pages
 

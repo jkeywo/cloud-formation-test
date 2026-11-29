@@ -59,7 +59,11 @@ void main() {
 }`;
 
 export async function loadCpu() {
-  const response = await fetch(new URL('./cloud.wasm', import.meta.url));
+  // A minimal module with one SIMD local detects support without downloading both builds.
+  const simd = WebAssembly.validate(Uint8Array.of(
+    0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 6, 1, 4, 1, 1, 123, 11,
+  ));
+  const response = await fetch(new URL(simd ? './cloud.wasm' : './cloud-scalar.wasm', import.meta.url));
   if (!response.ok) throw new Error('WebAssembly asset could not be loaded.');
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
   return instance.exports;
@@ -105,24 +109,18 @@ export function cpuRenderer(canvas) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   let width = 0;
   let height = 0;
-  let packed;
+  let volumeSize = 0;
   let previousWorld;
   let previousTick;
   return {
-    orbit(state, world, tick, camera) {
+    orbit(pack, world, tick, camera) {
       const [w, h, d] = world.dimensions;
-      if (packed?.length !== w * h * d * 4) {
-        packed = new Uint8Array(w * h * d * 4);
+      if (volumeSize !== w * h * d) {
+        volumeSize = w * h * d;
         gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, w, h, d, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       }
       if (world !== previousWorld || tick !== previousTick) {
-        for (let i = 0, k = 0; i < packed.length; i += 4, k += 8) {
-          packed[i] = Math.min(1, state[k]) * 255 + .5;
-          packed[i + 1] = Math.min(1, state[k + 1]) * 255 + .5;
-          packed[i + 2] = Math.min(1, state[k + 2]) * 255 + .5;
-          packed[i + 3] = Math.min(1, state[k + 3]) * 255 + .5;
-        }
-        gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, w, h, d, gl.RGBA, gl.UNSIGNED_BYTE, packed);
+        gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, w, h, d, gl.RGBA, gl.UNSIGNED_BYTE, pack());
         previousWorld = world;
         previousTick = tick;
       }

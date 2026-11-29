@@ -4,7 +4,7 @@ import { initialWorld, cleanParameters, scenarioParameters, weatherParameterCoun
 
 const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]));
 const wasm = instance.exports;
-function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, after, wrapped = false) {
+function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, after, wrapped = false, packed = wrapped) {
   const initial = weatherWorld(dimensions, sky, seed, scenario, wrapped);
   const recipe = scenario ? scenarioParameters(scenario, dimensions[2] > 1, wrapped) : {};
   const view = sky ? 'section' : 'satellite';
@@ -14,7 +14,8 @@ function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, a
   function state() {
     return new Float32Array(wasm.memory.buffer, wasm.weather_state(), initial.state.length);
   }
-  state().set(initial.state);
+  new Float32Array(wasm.memory.buffer, wasm.weather_upload_state(), initial.state.length).set(initial.state);
+  if (packed) wasm.weather_prepare_wrapped(...dimensions);
   const config = new Float32Array(wasm.memory.buffer, wasm.weather_parameters(), weatherParameterCount);
   const input = new Float32Array(wasm.memory.buffer, wasm.weather_brushes(), 128 * 8);
   for (let i = 0; i < ticks; i++) {
@@ -22,7 +23,7 @@ function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, a
     input.set(brush);
     config.set(weatherTick(p, i, dimensions, sky, brush.length / 8, seed, wrapped));
     wasm.weather_tick();
-    if (after) after(i + 1, state());
+    if (after) after(i + 1, state);
   }
   return state().slice();
 }
@@ -175,7 +176,7 @@ function cloudShape(state, [w, h, d]) {
 for (const seed of [1, 7, 42]) {
   const shapes = [];
   simulate(sharedGrid, true, seed, 'cumulus', 600, {}, undefined, (tick, state) => {
-    if (tick === 360 || tick === 600) shapes.push(cloudShape(state, sharedGrid));
+    if (tick === 360 || tick === 600) shapes.push(cloudShape(state(), sharedGrid));
   });
   for (const { total, nearEdge, puffs } of shapes) {
     assert.ok(puffs >= 2, `Seed ${seed} should have at least two separate, elevated 3D puffs, got ${puffs}`);
@@ -226,12 +227,12 @@ assert.ok(coarseCirrus.ice > 20, 'The thin cirrus inlet still resolves at the lo
 for (const seed of [1, 7]) {
   simulate(sharedGrid, true, seed, 'stratus', 600, {}, undefined, (tick, state) => {
     if (tick === 180) {
-      const { profile } = cloudShape(state, sharedGrid);
+      const { profile } = cloudShape(state(), sharedGrid);
       const base = profile.findIndex(count => count > 0);
       assert.ok(base >= 8 && base <= 12, `Developing wrapped Stratus should already be aloft at seed ${seed}`);
     }
     if (tick !== 360 && tick !== 600) return;
-    const shape = cloudShape(state, sharedGrid);
+    const shape = cloudShape(state(), sharedGrid);
     const sheet = shape.components.find(component => component.size >= shape.total * .95);
     assert.ok(sheet && sheet.base >= 10 && sheet.top <= 15 && sheet.top - sheet.base <= 4 &&
       shape.profile.slice(0, 10).every(count => count === 0) && Math.max(...shape.profile) > 3400,
@@ -240,8 +241,9 @@ for (const seed of [1, 7]) {
 }
 
 let firstCumulusTop = -1;
-const wrappedCumulus = simulate(sharedGrid, true, 1, 'cumulus', 360, {}, undefined, (tick, state) => {
+const wrappedCumulus = simulate(sharedGrid, true, 1, 'cumulus', 360, {}, undefined, (tick, snapshot) => {
   if (tick % 12 !== 0) return;
+  const state = snapshot();
   const profile = new Uint32Array(sharedGrid[1]);
   for (let cell = 0; cell < state.length / 8; cell++) {
     const altitude = sharedGrid[1] - 1 - Math.floor(cell / sharedGrid[0]) % sharedGrid[1];
@@ -272,6 +274,27 @@ assert.ok(interiorCloud > 200 && quadrants.size === 4, 'Ground evaporation can f
 const wrappedStorm = cloudShape(simulate(sharedGrid, true, 1, 'storm', 480, {}, undefined, undefined, true), sharedGrid);
 assert.ok(wrappedStorm.ice > 500 && wrappedStorm.lowRain > 10,
   'The wrapped storm produces ice aloft and liquid precipitation lower down');
+
+const packingGrid = [32, 16, 32];
+const scalarStorm = simulate(packingGrid, true, 7, 'storm', 240, {}, undefined, undefined, true, false);
+const packedStorm = simulate(packingGrid, true, 7, 'storm', 240, {}, undefined, undefined, true);
+assert.deepEqual(packedStorm, scalarStorm, 'The packed stencil preserves all wrapped state fields');
+const rgba = new Uint8Array(wasm.memory.buffer, wasm.weather_rgba(...packingGrid), packedStorm.length / 2);
+assert.ok(rgba.every((value, i) => {
+  const water = packedStorm[Math.floor(i / 4) * 8 + i % 4];
+  return Math.abs(value - Math.round(Math.min(1, water) * 255)) <= 1;
+}), 'Packed volume upload preserves all four rendered water channels');
+const slice = 9;
+const projected = new Float32Array(wasm.memory.buffer, wasm.weather_projection(...packingGrid, 1, slice), 32 * 16 * 4);
+assert.ok(projected.every((value, i) => value === packedStorm[(slice * 32 * 16 + Math.floor(i / 4)) * 8 + i % 4]),
+  'Cross-section projection reads the requested packed slice');
+const satellite = new Float32Array(wasm.memory.buffer, wasm.weather_projection(...packingGrid, 0, 0), 32 * 32 * 4);
+assert.ok(satellite.every((value, i) => {
+  const x = Math.floor(i / 4) % 32, z = Math.floor(i / (4 * 32)), channel = i % 4;
+  let peak = 0;
+  for (let y = 0; y < 16; y++) peak = Math.max(peak, packedStorm[((z * 16 + y) * 32 + x) * 8 + channel]);
+  return value === peak;
+}), 'Satellite projection takes the vertical maximum of each packed channel');
 
 const atmosphere = { moisture: 0, upperMoisture: 0 };
 const retained = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: 0 });

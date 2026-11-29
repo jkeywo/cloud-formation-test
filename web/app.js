@@ -96,7 +96,7 @@ function world() {
     const dimensions = volume ? [volumeSize, volumeSize / 2, volumeSize] : [size, size, 1];
     const initial = weatherWorld(dimensions, key === 'section', settings.seed, slot().scenario, wrapped());
     current = backend === 'gpu'
-      ? { tick: 0, dimensions, gpu: gpu.world(initial) }
+      ? { tick: 0, dimensions, gpu: gpu.world(initial, key === 'section', wrapped()) }
       : { tick: 0, ...initial };
     current.forcingCycles = 0;
     current.strokes = [];
@@ -105,7 +105,8 @@ function world() {
   }
   if (backend === 'cpu' && attachedCpu !== current) {
     if (attachedCpu) attachedCpu.state.set(cpuState(attachedCpu));
-    cpuState(current).set(current.state);
+    new Float32Array(wasm.memory.buffer, wasm.weather_upload_state(), current.state.length).set(current.state);
+    if (wrapped()) wasm.weather_prepare_wrapped(...current.dimensions);
     attachedCpu = current;
   }
   return current;
@@ -378,18 +379,27 @@ function draw(count) {
   if (backend === 'gpu') {
     if (!current.gpu.frame(ticks, display, completed, sample ? value => sample.gpu.push(value) : undefined)) return;
   } else {
+    const computeStart = sample ? performance.now() : 0;
     for (const { values, brush } of ticks) {
       new Float32Array(wasm.memory.buffer, wasm.weather_parameters(), values.length).set(values);
       if (brush.length) new Float32Array(wasm.memory.buffer, wasm.weather_brushes(), brush.length).set(brush);
       wasm.weather_tick();
     }
+    const renderStart = sample ? performance.now() : 0;
     if (pose) {
-      renderCpu.orbit(cpuState(current), current, current.tick + count, pose);
+      renderCpu.orbit(() => new Uint8Array(wasm.memory.buffer, wasm.weather_rgba(width, height, depth),
+        width * height * depth * 4), current, current.tick + count, pose);
     } else {
       const rows = section || depth === 1 ? height : depth;
       const projection = wasm.weather_projection(width, height, depth, Number(section), slice);
       renderCpu.plane(new Float32Array(wasm.memory.buffer, projection, width * rows * 4),
         width, rows, display.opacity, display.vapour, section, time);
+    }
+    if (sample) {
+      sample.cpu.frames++;
+      sample.cpu.ticks += count;
+      sample.cpu.computeMs += renderStart - computeStart;
+      sample.cpu.submitMs += performance.now() - renderStart;
     }
     completed();
   }
@@ -435,7 +445,8 @@ window.cloudFormationTest = {
     return { ...metadata, state };
   },
   startBenchmark() {
-    benchmark = { start: performance.now(), frames: 0, ticks: 0, intervals: [], gpu: [] };
+    benchmark = { start: performance.now(), frames: 0, ticks: 0, intervals: [], gpu: [],
+      cpu: { frames: 0, ticks: 0, computeMs: 0, submitMs: 0 } };
   },
   stopBenchmark() {
     if (!benchmark) return null;
@@ -447,6 +458,10 @@ window.cloudFormationTest = {
     return {
       seconds, meanFps: sample.frames / seconds, simulationHz: sample.ticks / seconds,
       p50Ms: percentile(.5), p95Ms: percentile(.95), p99Ms: percentile(.99),
+      cpuTimings: sample.cpu.frames ? {
+        computeMsPerTick: sample.cpu.ticks ? sample.cpu.computeMs / sample.cpu.ticks : null,
+        submitMsPerFrame: sample.cpu.submitMs / sample.cpu.frames,
+      } : null,
       gpuTimings: sample.gpu.length ? {
         computeMeanMs: mean(sample.gpu.map(item => item.computeMs)),
         renderMeanMs: mean(sample.gpu.map(item => item.renderMs)),

@@ -529,8 +529,11 @@ async function main() {
       await fallback.addInitScript(() => {
         Object.defineProperty(navigator, 'gpu', { value: undefined });
         Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage is blocked'); } });
+        WebAssembly.validate = () => false;
       });
+      const scalar = fallback.waitForResponse(response => response.url().endsWith('/cloud-scalar.wasm'));
       await open(fallback, url);
+      assert.ok((await scalar).ok());
       await fallback.locator('#backend').selectOption('gpu');
       await fallback.getByRole('status').filter({ hasText: 'Using CPU' }).waitFor();
       assert.equal(await fallback.locator('#backend').inputValue(), 'cpu');

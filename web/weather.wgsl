@@ -5,6 +5,8 @@ struct Configuration { data: array<vec4f, 9> }
 @group(0) @binding(1) var<storage, read_write> next: array<Cell>;
 @group(0) @binding(2) var<storage, read> brushes: array<Brush>;
 @group(0) @binding(3) var<uniform> config: Configuration;
+// Select the stencil at pipeline creation so unused boundary and transport work is removed.
+override worldMode: u32 = 0;
 
 fn p(index: u32) -> f32 { return config.data[index / 4][index % 4]; }
 fn unit(value: f32) -> f32 { return clamp(value, 0, 1); }
@@ -43,7 +45,7 @@ fn flux(speed: vec4f, upstream: vec4f, downstream: vec4f) -> vec4f {
 }
 fn index(x: i32, y: i32, z: i32, dims: vec3i, sky: bool) -> u32 {
     let row = select(y & (dims.y - 1), clamp(y, 0, dims.y - 1), sky);
-    let open = dims.z > 1 && p(33) == 0;
+    let open = worldMode == 3u;
     let layer = select(z & (dims.z - 1),clamp(z,0,dims.z - 1),open);
     let column = select(x & (dims.x - 1),clamp(x,0,dims.x - 1),open);
     return u32((layer * dims.y + row) * dims.x + column);
@@ -60,10 +62,10 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     let dims = vec3i(config.data[0].xyz);
     let xyz = vec3i(position);
     if (any(xyz >= dims)) { return; }
-    let sky = p(3) != 0;
-    let open = dims.z > 1;
-    let wrapped = open && p(33) != 0;
-    let sides = open && !wrapped;
+    let sky = worldMode != 0u;
+    let open = worldMode >= 2u;
+    let wrapped = worldMode == 2u;
+    let sides = worldMode == 3u;
     let x = xyz.x;
     let y = xyz.y;
     let z = xyz.z;
