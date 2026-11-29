@@ -127,9 +127,9 @@ void tick_cells(int w, int h, int d) {
     };
     const float layerStep = 11.f / float(h - 1), halfLayer = .5f / (h - 1);
     const float mixing = p[9] * .18f, diffusion = .009f + p[9] * .065f;
-    const float inversionWarmth = wrapped ? .24f + .08f * p[24] : .17f;
+    const float inversionWarmth = open ? p[32] : .17f;
     const float airBuoyancy = 1.5f - p[15];
-    const float warmAnomaly = .025f + p[24] * .105f;
+    const float warmAnomaly = (.025f + p[24] * .105f) * clamp(p[12] * .45f);
     for (int z = 0; z < d; ++z) for (int y = 0; y < h; ++y) {
         const auto* center = row(y, z);
         const auto* north = row(y, z - 1);
@@ -142,6 +142,7 @@ void tick_cells(int w, int h, int d) {
         const float cap = sky ? clamp((p[16] - altitude) * 11 + 0.45f) : 1;
         const float legacyX = clamp((p[5] + p[19] * altitude * float(sky)) * xscale, -.8f, .8f);
         const float cold = sky ? clamp((altitude - p[18] - p[17] * .19f) * 7) : 0;
+        const float aboveFreezing = open ? clamp((p[18] + p[17] * .19f - altitude) * 7) : 1 - cold;
         const float cloudLayer = open && sky ? clamp((altitude - p[35]) * 24) : 1.f;
         const float warmAir = sky && !wrapped ? clamp((warmLayerTop - altitude) * 17) : 0;
         const float requestedWind = windSpeed * max(0, 1 + p[19] * altitude);
@@ -155,6 +156,9 @@ void tick_cells(int w, int h, int d) {
         const float upperInversion = .12f + .88f * clamp((p[16] - (altitude + halfLayer)) * 11 + .45f);
         const float belowCap = clamp((p[16] - altitude) * 11 + .45f + layerStep);
         const float aboveCap = clamp((p[16] - altitude) * 11 + .45f - layerStep);
+        const float aboveAltitude = y > 0 ? 1.f - float(y - 1) / (h - 1) : 1.f;
+        const float overheadSaturation = clamp(.78f + p[17] * .16f - p[13] * aboveAltitude * .73f
+            + (1 - aboveCap) * inversionWarmth + clamp(1 - aboveAltitude * 9) * .19f, .09f, 1.f);
         for (int x = 0; x < w; ++x) {
             const Cell& a = center[x];
             const bool edgeX = x == 0 || x == w - 1;
@@ -199,7 +203,8 @@ void tick_cells(int w, int h, int d) {
                 // so the entire capped layer is not fed by a uniform upward current.
                 auto vertical = [&](const Cell& below, const Cell& above, float inversion) {
                     const float anomaly = (below.lift + above.lift) * .5f - warmAnomaly;
-                    return clamp(anomaly * (1.35f - p[15]) * inversion * .9f
+                    const float response = (anomaly >= 0 ? 1.35f : 1.f) - p[15];
+                    return clamp(anomaly * response * inversion * .9f
                         + (below.forcing - above.forcing) * .10f - (below.rain + above.rain) * .06f, -.14f, .14f);
                 };
                 const float lowerFlux = y < h - 1 ? vertical(up, a, lowerInversion) : 0;
@@ -250,6 +255,12 @@ void tick_cells(int w, int h, int d) {
             vapour -= exchange * max(0, vapour - .16f);
             float localLift = open ? (a.lift + wx * (nx.lift - a.lift) + wy * (ny.lift - a.lift)
                 + wz * (nz.lift - a.lift) + mixing * (up.lift + down.lift - 2 * a.lift)) * .988f : a.lift * .965f;
+            if (open && sky && a.c > 0) {
+                // Longwave cooling is strongest at exposed liquid cloud tops.
+                const float skyExposure = y == 0 ? 1 : 1 - clamp((down.c + down.ice) * 8);
+                const float dryAir = y == 0 ? 1 : 1 - clamp(down.v / overheadSaturation);
+                localLift -= .020f * clamp(a.c * 8) * skyExposure * (.18f + .82f * dryAir);
+            }
             if (open && y == h - 1) {
                 const auto [heat, wetness] = surface_input(wrapped, w, d, x, z, supply);
                 localLift += (1 - localLift) * p[12] * .035f * heat;
@@ -296,36 +307,41 @@ void tick_cells(int w, int h, int d) {
             float cloud = boundWater(water.cloud);
             float ice = boundWater(water.ice);
             const float heatEffect = open ? localLift * .14f - max(0, uy) * .36f * p[27] : 0;
-            const float saturation = sky ? clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
-                - layer * (open ? p[32] : .19f * p[15]) + (1 - cap) * inversionWarmth + ground * .19f, .09f, 1.f)
+            const float liquidSaturation = sky ? clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
+                - (open ? 0 : layer * .19f * p[15]) + (1 - cap) * inversionWarmth + ground * .19f, .09f, 1.f)
                 : .68f - p[12] * forcing * .30f;
-            const float excess = vapour - saturation;
-            const float condensed = max(0, excess) * p[10] * cloudLayer;
+            const float iceSaturation = open ? liquidSaturation * (1 - .18f * cold) : liquidSaturation;
+            const float liquidExcess = vapour - liquidSaturation, iceExcess = vapour - iceSaturation;
+            const float toLiquid = max(0, liquidExcess) * p[10] * cloudLayer * (1 - cold);
+            const float toIce = max(0, iceExcess) * p[10] * cloudLayer * cold;
+            const float condensed = toLiquid + toIce;
             vapour -= condensed;
-            cloud += condensed * (1 - cold);
-            ice += condensed * cold;
+            cloud += toLiquid;
+            ice += toIce;
             const float freeze = cloud * cold * .075f;
-            const float melt = ice * (1 - cold) * .035f;
+            const float melt = ice * aboveFreezing * .035f;
             cloud += melt - freeze;
             ice += freeze - melt;
-            const float drying = max(0, -excess) * p[11] + warmAir * (cloud + ice) * .42f;
+            const float warmDrying = warmAir * (cloud + ice) * .42f;
+            const float drying = max(0, -liquidExcess) * p[11] + warmDrying;
             const float retainedCloud = cloud * cloudLayer;
             const float retainedIce = ice * cloudLayer;
             const float dryCloud = min(retainedCloud, drying);
             const float lostCloud = cloud - retainedCloud + dryCloud;
-            const float lostIce = ice - retainedIce + min(retainedIce, (drying - dryCloud) * .55f);
+            const float iceDrying = open ? (max(0, -iceExcess) * p[11] + warmDrying) : drying - dryCloud;
+            const float lostIce = ice - retainedIce + min(retainedIce, iceDrying * .55f);
             cloud -= lostCloud;
             ice -= lostIce;
             vapour += lostCloud + lostIce;
             if (open) localLift += p[27] * .30f * (condensed - lostCloud - lostIce);
             const float precip = sky ? max(0, cloud - (.24f - .15f * p[20])) * p[20] * .18f : 0;
             const float icePrecip = wrapped ? max(0, ice - .20f) * p[20] * .075f : 0;
-            const float rainLoss = min(rain, max(0, saturation - vapour) * .07f);
+            const float rainLoss = min(rain, max(0, liquidSaturation - vapour) * .07f);
             rain = (rain + precip + icePrecip - rainLoss) * (!wrapped && y == h - 1 ? .68f : 1.0f);
             const float retained = sides ? 1 - max(0, -inwardX * ux) * .38f - max(0, -inwardZ * uz) * .38f : 1;
             target[x] = {boundWater((vapour + rainLoss) * retained), boundWater((cloud - precip) * (1 - exchange * .8f) * retained),
                 boundWater((ice - icePrecip) * (1 - exchange * .45f) * retained), boundWater(rain * retained),
-                clamp(localLift * retained), clamp(pressure), clamp(vx), clamp(vz)};
+                clamp(localLift * retained, open ? -1.f : 0.f), clamp(pressure), clamp(vx), clamp(vz)};
         }
     }
 }

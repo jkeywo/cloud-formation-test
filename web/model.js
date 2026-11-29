@@ -30,9 +30,20 @@ export const parameters = {
   inletWidth: [.15, 1, .05, null, 1, ''],
   inletRipple: [0, .15, .005, null, 0, ''],
   thermalScale: [3, 12, 1, null, 9, ''],
-  inversionCooling: [0, .3, .01, null, 0, ''],
-  capCooling: [0, .5, .005, null, 0, ''],
+  inversionStrength: [0, .45, .005, null, .17, ''],
+  boundaryHumidity: [0, 1, .01, null, .25, ''],
+  freeHumidity: [0, 1, .01, null, .34, ''],
+  layerHumidity: [0, 1.10, .01, null, 0, ''],
+  layerVariation: [0, .5, .01, null, .13, ''],
   cloudBase: [.025, .8, .005, null, .045, ''],
+};
+
+const profileParameters = new Set(['inversionStrength', 'boundaryHumidity', 'freeHumidity', 'layerHumidity', 'layerVariation', 'cloudBase']);
+export const independentVolumeSettings = ['mixing', 'condensation', 'evaporation', 'rain', 'convectionFeedback', 'cloudBase', 'opacity'];
+
+const volumeDefaults = {
+  wrapped: { inversionStrength: .28, convectionFeedback: .55, rain: .45, cloudBase: .16 },
+  edges: { convectionFeedback: .95 },
 };
 
 export function cleanParameters(view, raw, volumeMode) {
@@ -41,21 +52,12 @@ export function cleanParameters(view, raw, volumeMode) {
     const bounded = Math.min(max, Math.max(min, Number.isFinite(value) ? value : fallback));
     return Number((min + Math.round((bounded - min) / step) * step).toFixed(5));
   }
-  const values = Object.fromEntries(Object.entries(parameters).flatMap(([key, schema]) => {
-    if (key === 'capCooling' || key === 'cloudBase') return [];
+  return Object.fromEntries(Object.entries(parameters).flatMap(([key, schema]) => {
     const fallback = schema[view === 'satellite' ? 3 : 4];
-    if (fallback === null) return [];
-    return [[key, clean(key, raw?.[key], fallback)]];
+    if (fallback === null || (profileParameters.has(key) && !volumeMode && !Number.isFinite(raw?.[key]))) return [];
+    const defaultValue = volumeDefaults[volumeMode]?.[key] ?? fallback;
+    return [[key, clean(key, raw?.[key], defaultValue)]];
   }));
-  if (volumeMode || (view === 'section' && (Number.isFinite(raw?.capCooling) || Number.isFinite(raw?.cloudBase)))) {
-    // Adopt existing preset and saved-slot values the first time these controls are used.
-    values.capCooling = clean('capCooling', raw?.capCooling, values.inversionCooling + .19 * values.stability);
-    const mixedLayerTop = .14 + .08 * (1 - values.stability) - .09 * values.rain + .05 * values.temperature;
-    const inversionInfluence = Math.min(1, Math.max(0, (values.inversionCooling - .10) * 8));
-    const wrappedBase = mixedLayerTop + Math.max(0, values.cap - .13 - mixedLayerTop) * inversionInfluence;
-    values.cloudBase = clean('cloudBase', raw?.cloudBase, volumeMode === 'wrapped' ? wrappedBase : .045);
-  }
-  return values;
 }
 
 function smoothNoise(seed, x, y, frequency, wrapY) {
@@ -126,44 +128,54 @@ export const scenarios = {
 export function scenarioParameters(name, volume, wrapped = false) {
   const recipe = scenarios[name];
   if (!volume) return recipe;
+  const conditions = Object.fromEntries(Object.entries(recipe)
+    .filter(([key]) => key !== 'title' && !independentVolumeSettings.includes(key)));
   if (wrapped) {
     const waterCycle = {
       cumulus: { moisture: .0055, lift: 2.45, cap: .52, stability: .24, thermalVariation: 1,
-        thermalScale: 8, temperature: -.05, convectionFeedback: .35, rain: .35, sourceCycle: 9, opacity: 3.1 },
-      stratus: { moisture: .011, lift: .83, cap: .36, stability: .56, thermalVariation: .08,
-        inversionCooling: .23, temperature: -.03, convectionFeedback: .15, rain: .20, sourceCycle: 18, opacity: 2.3 },
-      stratocumulus: { moisture: .0075, lift: 1.54, cap: .32, stability: .48, thermalVariation: .77,
-        thermalScale: 7, inversionCooling: .10, temperature: -.1, convectionFeedback: .35, rain: .18, opacity: 2.7 },
-      storm: { moisture: .017, lift: 3, cap: .86, stability: .15, thermalVariation: .95,
-        thermalScale: 4, temperature: -.14, convectionFeedback: .55, rain: .85, opacity: 2.65 },
-      cirrus: { moisture: .006, lift: 2.15, cap: .91, thermalVariation: .94, thermalScale: 7,
-        freezing: .69, rain: .85, temperature: -.03, convectionFeedback: .32, opacity: 1.1 },
+        thermalScale: 8, temperature: -.05, sourceCycle: 9, boundaryHumidity: .26, freeHumidity: .22 },
+      stratus: { moisture: .0025, lift: .38, cap: .37, stability: .92, thermalVariation: .08,
+        temperature: 0, freezing: 1, sourceCycle: 18, inversionStrength: .36,
+        boundaryHumidity: .46, freeHumidity: .86, layerHumidity: 1.08, layerVariation: .04,
+        moistureHeight: .37, moistureDepth: .11 },
+      stratocumulus: { moisture: .003, lift: .44, cap: .32, stability: .48, thermalVariation: .50,
+        thermalScale: 7, temperature: -.1, inversionStrength: .29,
+        boundaryHumidity: .62, freeHumidity: .24, layerHumidity: 1.06, moistureHeight: .30, moistureDepth: .075 },
+      storm: { moisture: .019, lift: 3, cap: .86, stability: .15, thermalVariation: .95,
+        thermalScale: 4, temperature: -.14, freezing: .63, boundaryHumidity: .28, freeHumidity: .27 },
+      cirrus: { moisture: 0, lift: .08, cap: .92, thermalVariation: .35, thermalScale: 7,
+        freezing: .69, temperature: -.08,
+        boundaryHumidity: .19, freeHumidity: .78, layerHumidity: .97, layerVariation: .36,
+        moistureHeight: .85, moistureDepth: .165 },
     };
-    return { ...recipe, ...waterCycle[name] };
+    return { ...conditions, ...waterCycle[name] };
   }
   const boundary = {
     cumulus: { moisture: .0225, upperMoisture: .005, moistureHeight: .15, moistureDepth: .08, drying: .002,
       lift: 2.8, thermalVariation: 1, sourceCycle: 7, windSpeed: 1.05, shear: .04,
-      cap: .56, temperature: -.05, opacity: 3.5, moistureFalloff: 1.30, convectionFeedback: 1, evaporation: .20 },
+      cap: .56, temperature: -.10, moistureFalloff: 1.30, thermalScale: 10,
+      boundaryHumidity: .38, freeHumidity: .40 },
     stratus: { moisture: .009, lift: .10, stability: .97, cap: .37, windDirection: 0, windSpeed: .96,
-      shear: .03, upperMoisture: .031, moistureHeight: .34, moistureDepth: .055, inletVariation: .10, inletRipple: .02,
-      drying: .002, opacity: 2.65, rain: 0 },
+      shear: .03, upperMoisture: .04, moistureHeight: .34, moistureDepth: .095, inletVariation: .10, inletRipple: .02,
+      drying: .001, inversionStrength: .17, temperature: -.25,
+      boundaryHumidity: .50, freeHumidity: .72, layerHumidity: 1.10, layerVariation: .035 },
     stratocumulus: { moisture: .025, lift: 2.8, cap: .42, stability: .18, thermalVariation: 1,
-      thermalScale: 9, convectionFeedback: 1, windDirection: 0, windSpeed: 1.05, shear: .08,
+      thermalScale: 9, windDirection: 0, windSpeed: 1.05, shear: .08,
       upperMoisture: .006, moistureHeight: .15, moistureDepth: .08, moistureFalloff: 1.25,
-      inversionCooling: .03, temperature: -.17, drying: .001, opacity: 3, rain: 0, sourceCycle: 7 },
-    storm: { moisture: .024, lift: 3, thermalVariation: .68, thermalScale: 4, convectionFeedback: .95,
-      cap: .83, temperature: -.14, windDirection: 0, windSpeed: .50, shear: 1.55,
-      inletWidth: .43, upperMoisture: .012, moistureHeight: .17, moistureDepth: .14,
-      moistureFalloff: 1.25, drying: .002, opacity: 3.2 },
+      temperature: -.17, drying: .001, sourceCycle: 7 },
+    storm: { moisture: .025, lift: 3, thermalVariation: .68, thermalScale: 4,
+      cap: .83, temperature: -.14, windDirection: 0, windSpeed: .57, shear: 1.55,
+      inletWidth: .55, upperMoisture: .017, moistureHeight: .18, moistureDepth: .14,
+      moistureFalloff: 1.25, drying: .002, boundaryHumidity: .44, freeHumidity: .45 },
     cirrus: { windDirection: 0, windSpeed: 1.25, shear: .74, upperMoisture: .033,
       inletVariation: .95, inletRipple: .05, inletWidth: .90,
-      moistureHeight: .84, moistureDepth: .035, evaporation: .23, drying: .009, opacity: .90 },
+      moistureHeight: .84, moistureDepth: .035, drying: .009,
+      freeHumidity: .40 },
   };
-  return { ...recipe, windSpeed: Math.max(.72, recipe.windSpeed ?? .72), ...boundary[name] };
+  return { ...conditions, windSpeed: Math.max(.72, recipe.windSpeed ?? .72), ...boundary[name] };
 }
 
-export function weatherWorld(dimensions, sky, seed, scenario, wrapped = false) {
+export function weatherWorld(dimensions, sky, seed, scenario, wrapped = false, conditions) {
   const [w, h, d] = dimensions;
   const state = new Float32Array(w * h * d * 8);
   if (!sky) {
@@ -177,11 +189,27 @@ export function weatherWorld(dimensions, sky, seed, scenario, wrapped = false) {
     return { state, dimensions };
   }
   if (d > 1) {
+    const profile = conditions ?? cleanParameters('section', undefined, wrapped ? 'wrapped' : 'edges');
+    const column = Array.from({ length: h }, (_, y) => {
+      const altitude = 1 - y / (h - 1);
+      const belowInversion = Math.max(0, Math.min(1, (profile.cap - altitude) * 11 + .45));
+      const saturation = Math.max(.09, Math.min(1, .78 + profile.temperature * .16 - profile.gradient * altitude * .73
+        + (1 - belowInversion) * profile.inversionStrength + Math.max(0, 1 - altitude * 9) * .19));
+      const background = profile.freeHumidity + (profile.boundaryHumidity - profile.freeHumidity) * belowInversion;
+      const moistLayer = Math.max(0, 1 - Math.abs(altitude - profile.moistureHeight) / profile.moistureDepth);
+      return { saturation, background, moistLayer };
+    });
     for (let z = 0; z < d; z++) for (let x = 0; x < w; x++) {
       const patch = smoothNoise(seed, x / w, z / d, 8, true);
+      const layerPatch = smoothNoise(seed ^ 871, x / w, z / d, 4, true);
       for (let y = 0; y < h; y++) {
         const i = ((z * h + y) * w + x) * 8;
-        state[i] = wrapped ? .055 + .025 * patch + .08 * y / (h - 1) : .22 + .065 * patch + .10 * y / (h - 1);
+        const { saturation, background, moistLayer } = column[y];
+        const humidity = profile.layerHumidity > 0
+          ? background + moistLayer * (profile.layerHumidity - background + profile.layerVariation * (layerPatch - .5))
+          : background;
+        const vapour = saturation * Math.max(0, humidity + .035 * (patch - .5));
+        state[i] = wrapped ? vapour : Math.min(1, vapour);
         state[i + 5] = state[i + 6] = state[i + 7] = .5;
       }
     }
@@ -234,5 +262,5 @@ export function weatherTick(p, tick, dimensions, sky, stamps, seed = 1, wrapped 
     p.rain ?? 0, p.upperMoisture ?? 0, p.moistureHeight ?? .65, p.drying,
     p.thermalVariation ?? 0, (seed ^ (seed >>> 24)) & 0xffffff, p.moistureFalloff ?? .6, p.convectionFeedback ?? 0,
     p.inletVariation ?? 0, p.inletWidth ?? 1, p.inletRipple ?? 0, p.thermalScale ?? 9,
-    p.capCooling ?? 0, Number(wrapped), cycle / 3, p.cloudBase ?? .045);
+    p.inversionStrength ?? .17, Number(wrapped), cycle / 3, p.cloudBase ?? .045);
 }

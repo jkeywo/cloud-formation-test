@@ -132,12 +132,12 @@ int main() {
           cell(3, height - 1, 1)[0] > 1.8f && cell(3, height - 4, 1)[1] > .2f,
           "Moist air forms cloud aloft and near-surface condensate returns to vapour");
 
-    auto cloudProfile = [](float base, float rainEfficiency, float inversionCooling) {
+    auto cloudProfile = [](float base, float rainEfficiency, float inversionStrength) {
         auto* params = reset(depth, true);
         params[10] = 1;
         params[16] = 4.f / 7;
         params[20] = rainEfficiency;
-        params[32] = inversionCooling;
+        params[32] = inversionStrength;
         params[33] = 1;
         params[35] = base;
         cell(3, 3, 1)[0] = 1.8f;
@@ -148,11 +148,37 @@ int main() {
     const auto fair = cloudProfile(.20f, 0, 0);
     const auto rainy = cloudProfile(.20f, 1, 0);
     const auto raised = cloudProfile(.65f, 0, 0);
-    const auto cooled = cloudProfile(.20f, 0, .30f);
+    const auto inverted = cloudProfile(.20f, 0, .30f);
     check(fair[0] > .5f && raised[0] == 0, "A higher condensation level moves the lowest possible cloud base up");
     check(rainy[1] > fair[1] && rainy[0] < fair[0] && rainy[2] == 0,
           "Higher precipitation efficiency makes rain without lowering the cloud base");
-    check(cooled[0] > fair[0] + .2f && cooled[2] == 0, "Cooling near the inversion aids condensation without lowering the base");
+    check(inverted[0] < fair[0] && inverted[2] == 0, "A stronger warm inversion reduces condensation there");
+
+    auto cloudTopHeat = [](bool liquid, bool sheltered, float overheadVapour, bool wrapped) {
+        auto* params = reset(depth, true);
+        params[33] = wrapped;
+        cell(3, 3, 1)[1] = liquid ? .25f : 0;
+        cell(3, 2, 1)[1] = sheltered ? .25f : 0;
+        cell(3, 2, 1)[0] = overheadVapour;
+        weather_tick();
+        return cell(3, 3, 1)[4];
+    };
+    for (bool wrapped : {false,true}) {
+        const auto exposed = cloudTopHeat(true,false,.15f,wrapped);
+        const auto humid = cloudTopHeat(true,false,.85f,wrapped);
+        check(exposed < humid && humid < 0 && cloudTopHeat(false,false,.15f,wrapped) == 0 &&
+              cloudTopHeat(true,true,.15f,wrapped) == 0,
+              "Liquid cloud cools under clear dry sky, with weaker cooling beneath moist air and no cooling under a thick cloud");
+    }
+    p = reset(depth, true);
+    p[10] = 1;
+    p[18] = .80f;
+    p[33] = 1;
+    for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) cell(x,y,z)[0] = .75f;
+    weather_tick();
+    check(cell(3, 1, 1)[1] == 0 && cell(3, 1, 1)[2] > 0,
+          "Cold air between ice and liquid saturation deposits ice without producing cloud droplets");
 
     auto boundaryWind = [](float speed, float shear) {
         auto* params = reset(depth, true);

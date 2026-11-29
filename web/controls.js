@@ -29,14 +29,20 @@ const controls = {
   inletWidth: ['Moist inflow width', 'Sets how much of the inlet face receives the extra humidity.'],
   inletRipple: ['Moist-layer height variation', 'Sets the peak-to-peak range within which the height of the incoming moist layer can vary.'],
   thermalScale: ['Surface heating patch scale', 'More patches across the domain produce smaller thermals.'],
-  capCooling: ['Cooling near inversion', 'Makes saturation easier near the inversion, where a cloud deck can develop.'],
-  cloudBase: ['Condensation level', 'Sets the lowest altitude where visible cloud can form. Actual cloud bases can be higher when the air is too dry.'],
+  inversionStrength: ['Inversion strength', 'Increases the warmth of the air above the inversion and makes saturation harder there.'],
+  boundaryHumidity: ['Boundary-layer relative humidity', 'Sets the initial relative humidity below the inversion. Restart to apply.'],
+  freeHumidity: ['Free-atmosphere relative humidity', 'Sets the initial relative humidity above the inversion. Restart to apply.'],
+  layerHumidity: ['Initial moist-layer humidity', 'Sets the reference relative humidity at the moist-layer centre on restart. Zero uses the background profile.'],
+  layerVariation: ['Initial moist-layer humidity contrast', 'Sets how much the initial moist layer varies between patches. Restart to apply.'],
+  cloudBase: ['Minimum cloud altitude', 'Sets the model’s lower bound for visible cloud. Saturation determines where cloud forms above it.'],
 };
 
 const edgeControls = {
   windSpeed: ['Inflow speed', 'Stronger incoming flow increases transport through the side boundaries.'],
   moisture: ['Low-level inflow humidity', 'Increases vapour supplied by incoming air near the surface.'],
   sourceCycle: ['Heating and pressure cycle', 'Sets the period of the model’s surface heating and incoming pressure variations.'],
+  moistureHeight: ['Moist-layer altitude', 'Sets the centre height of the initial and incoming moist layers. The initial layer updates on restart.'],
+  moistureDepth: ['Moist-layer half-thickness', 'Sets how far moisture tapers from the centre of the initial and incoming layers.'],
 };
 
 const flatControls = {
@@ -46,10 +52,11 @@ const flatControls = {
   lift: ['Background ascent', 'Increases upward transport in the model’s active columns.'],
 };
 
-const heightControls = new Set(['cloudBase', 'cap', 'freezing', 'moistureHeight', 'moistureDepth', 'inletRipple']);
+const percentageControls = new Set(['cloudBase', 'cap', 'freezing', 'moistureHeight', 'moistureDepth', 'inletRipple',
+  'boundaryHumidity', 'freeHumidity', 'layerHumidity', 'inletWidth']);
 const relativeControls = new Set(['moisture', 'mixing', 'condensation', 'evaporation', 'bandStrength', 'lift', 'gradient',
   'stability', 'rain', 'upperMoisture', 'drying', 'thermalVariation', 'moistureFalloff', 'convectionFeedback',
-  'inletVariation', 'capCooling']);
+  'inletVariation', 'inversionStrength', 'layerVariation']);
 const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const bearing = angle => (angle + 270) % 360 || 360;
 const internalWindAngle = degrees => (degrees + 90) % 360;
@@ -57,7 +64,7 @@ const percent = fraction => `${Number((100 * fraction).toFixed(1))}%`;
 
 function display(name, value, min, max, unit) {
   if (name === 'windDirection') return `${value}° ${compass[Math.round(value / 45) % 8]}`;
-  if (heightControls.has(name) || name === 'inletWidth') return percent(value);
+  if (percentageControls.has(name)) return percent(value);
   if (relativeControls.has(name)) return percent((value - min) / (max - min));
   if (name === 'thermalScale') return `${value} patches across`;
   if (name === 'windSpeed') return `${value}×`;
@@ -78,16 +85,18 @@ export function buildWeatherControls(panel, { volume, wrapped, sky, preset, upda
         'sourceCycle', 'drying']]];
   const groups = [
     ...forcing,
-    ...(sky ? [['Atmospheric profile', ['temperature', 'gradient', 'stability', ...(volume ? ['cloudBase'] : []),
-      'cap', ...(volume ? ['capCooling'] : []), 'freezing']]] : []),
+    ...(volume ? [['Initial moisture · applies on restart', ['boundaryHumidity', 'freeHumidity', 'layerHumidity', 'layerVariation',
+      ...(wrapped ? ['moistureHeight', 'moistureDepth'] : [])]]] : []),
+    ...(sky ? [['Atmospheric profile', ['temperature', 'gradient', 'stability',
+      'cap', ...(volume ? ['inversionStrength'] : []), 'freezing']]] : []),
     ['Cloud processes', ['mixing', 'condensation', 'evaporation', ...(sky ? ['rain'] : []),
-      ...(volume ? ['convectionFeedback'] : [])]],
+      ...(volume ? ['convectionFeedback', 'cloudBase'] : [])]],
     ['Appearance', ['opacity']],
   ];
   const scale = document.createElement('p');
   scale.className = 'control-scale';
   scale.textContent = sky
-    ? 'Heights and layer thicknesses are percentages of the model column. Strengths use relative model scales.'
+    ? 'Heights use percentages of the model column. Initial relative humidity is a percentage of saturation. Strengths use model scales.'
     : 'Strengths use relative model scales.';
   panel.replaceChildren(scale);
   for (const [title, names] of groups) {
@@ -98,7 +107,11 @@ export function buildWeatherControls(panel, { volume, wrapped, sky, preset, upda
     group.append(heading);
     for (const name of names) {
       const [min, max, step, , , unit] = parameters[name];
-      const presentation = !volume && sky && name === 'moisture'
+      const presentation = wrapped && name === 'moistureHeight'
+        ? ['Initial moist-layer altitude', 'Sets the height of the initial moist layer on restart.']
+        : wrapped && name === 'moistureDepth'
+        ? ['Initial moist-layer half-thickness', 'Sets how far above and below the layer centre the initial humidity tapers.']
+        : !volume && sky && name === 'moisture'
         ? ['Surface moisture supply', 'Adds vapour near the ground in the cross-section.']
         : (boundary && edgeControls[name]) || (!volume && flatControls[name]) || controls[name];
       const [caption, explanation] = presentation;

@@ -202,14 +202,15 @@ void tick_wrapped(int w, int h, int d) {
     auto* nextActivity = activeWater[side ^ 1];
     const float layerStep = 11.f / (h - 1), halfLayer = .5f / (h - 1);
     const float mixing = p[9] * .18f, diffusion = .009f + p[9] * .065f;
-    const float inversionWarmth = .24f + .08f * p[24];
+    const float inversionWarmth = p[32];
     const float airBuoyancy = 1.5f - p[15];
-    const float warmAnomaly = .025f + p[24] * .105f;
+    const float warmAnomaly = (.025f + p[24] * .105f) * clamp(p[12] * .45f);
     surfaceNoise.prepare(w, d);
     auto row = [=](int y, int z) { return (z & (d - 1)) * h + limit(y, h - 1); };
     auto vertical = [&](const Block& below, const Block& above, float inversion) {
         const Quad anomaly = (below.lift + above.lift) * .5f - warmAnomaly;
-        return clamp(anomaly * (1.35f - p[15]) * inversion * .9f
+        const Quad response = choose(anomaly, splat(1.35f - p[15]), splat(1 - p[15]));
+        return clamp(anomaly * response * inversion * .9f
             + (below.forcing - above.forcing) * .10f - (below.rain + above.rain) * .06f, -.14f, .14f);
     };
     auto face = [](Quad a, Quad b) { return (a + b - 1) * .10f; };
@@ -229,11 +230,14 @@ void tick_wrapped(int w, int h, int d) {
         const bool ground = y == h - 1, ceiling = y == 0;
         const float altitude = 1.f - float(y) / (h - 1);
         const float cap = clamp((p[16] - altitude) * 11 + .45f);
-        const float layer = max(0, 1 - std::abs(altitude - p[16]) * 8);
         const float cloudLayer = clamp((altitude - p[35]) * 24);
         const float cold = clamp((altitude - p[18] - p[17] * .19f) * 7);
+        const float aboveFreezing = clamp((p[18] + p[17] * .19f - altitude) * 7);
         const float lowCap = ground ? 0 : clamp((p[16] - altitude) * 11 + .45f + layerStep);
         const float highCap = ceiling ? 0 : clamp((p[16] - altitude) * 11 + .45f - layerStep);
+        const float aboveAltitude = ceiling ? 1.f : 1.f - float(y - 1) / (h - 1);
+        const float overheadSaturation = clamp(.78f + p[17] * .16f - p[13] * aboveAltitude * .73f
+            + (1 - highCap) * inversionWarmth + clamp(1 - aboveAltitude * 9) * .19f, .09f, 1.f);
         const float lowerInversion = .12f + .88f * clamp((p[16] - (altitude - halfLayer)) * 11 + .45f);
         const float upperInversion = .12f + .88f * clamp((p[16] - (altitude + halfLayer)) * 11 + .45f);
         const float cycle = 1 + p[7] - altitude * .32f;
@@ -262,6 +266,11 @@ void tick_wrapped(int w, int h, int d) {
                 + wy * (choose(uy, up.lift, down.lift) - a.lift)
                 + wz * (choose(uz, north[x].lift, south[x].lift) - a.lift)
                 + mixing * (up.lift + down.lift - 2 * a.lift)) * .988f;
+            if (active & clouds) {
+                const Quad skyExposure = ceiling ? splat(1) : 1 - clamp((down.c + down.ice) * 8);
+                const Quad dryAir = ceiling ? splat(1) : 1 - clamp(down.v / overheadSaturation);
+                heat -= .020f * clamp(a.c * 8) * skyExposure * (.18f + .82f * dryAir);
+            }
             if (ground) surfaceNoise.apply(z * w + x * 4, supply, heat, vapour);
             vapour = positive(vapour);
 
@@ -276,35 +285,38 @@ void tick_wrapped(int w, int h, int d) {
             const Quad vz = a.layerOffset + ((north[x].forcing - south[x].forcing) * .15f + (.5f - a.layerOffset) * .012f);
 
             const Quad heatEffect = heat * .14f - positive(uy) * .36f * p[27];
-            const Quad saturation = clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
-                - layer * p[32] + (1 - cap) * inversionWarmth + clamp(1 - altitude * 9) * .19f, .09f, 1);
-            const Quad excess = vapour - saturation;
-            if (!active && (cloudLayer == 0 || !wasm_v128_any_true((v128_t)(excess > 0.f)))) {
-                output[x] = {vapour, splat(0), splat(0), splat(0), clamp(heat), clamp(pressure), clamp(vx), clamp(vz)};
+            const Quad liquidSaturation = clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
+                + (1 - cap) * inversionWarmth + clamp(1 - altitude * 9) * .19f, .09f, 1);
+            const Quad liquidExcess = vapour - liquidSaturation;
+            const Quad iceExcess = vapour - liquidSaturation * (1 - .18f * cold);
+            if (!active && (cloudLayer == 0 || !wasm_v128_any_true((v128_t)(iceExcess > 0.f)))) {
+                output[x] = {vapour, splat(0), splat(0), splat(0), clamp(heat, -1), clamp(pressure), clamp(vx), clamp(vz)};
                 continue;
             }
-            const Quad condensed = positive(excess) * p[10] * cloudLayer;
+            const Quad toLiquid = positive(liquidExcess) * p[10] * cloudLayer * (1 - cold);
+            const Quad toIce = positive(iceExcess) * p[10] * cloudLayer * cold;
+            const Quad condensed = toLiquid + toIce;
             vapour -= condensed;
-            cloud += condensed * (1 - cold);
-            ice += condensed * cold;
+            cloud += toLiquid;
+            ice += toIce;
             const Quad freeze = cloud * cold * .075f;
-            const Quad melt = ice * (1 - cold) * .035f;
+            const Quad melt = ice * aboveFreezing * .035f;
             cloud += melt - freeze;
             ice += freeze - melt;
-            const Quad drying = positive(-excess) * p[11];
+            const Quad drying = positive(-liquidExcess) * p[11];
             const Quad retainedCloud = cloud * cloudLayer, retainedIce = ice * cloudLayer;
             const Quad dryCloud = minimum(retainedCloud, drying);
             const Quad lostCloud = cloud - retainedCloud + dryCloud;
-            const Quad lostIce = ice - retainedIce + minimum(retainedIce, (drying - dryCloud) * .55f);
+            const Quad lostIce = ice - retainedIce + minimum(retainedIce, positive(-iceExcess) * p[11] * .55f);
             cloud -= lostCloud;
             ice -= lostIce;
             vapour += lostCloud + lostIce;
             heat += p[27] * .30f * (condensed - lostCloud - lostIce);
             const Quad precip = positive(cloud - (.24f - .15f * p[20])) * p[20] * .18f;
             const Quad icePrecip = positive(ice - .20f) * p[20] * .075f;
-            const Quad rainLoss = minimum(rain, positive(saturation - vapour) * .07f);
+            const Quad rainLoss = minimum(rain, positive(liquidSaturation - vapour) * .07f);
             output[x] = {positive(vapour + rainLoss), positive(cloud - precip), positive(ice - icePrecip),
-                positive(rain + precip + icePrecip - rainLoss), clamp(heat), clamp(pressure), clamp(vx), clamp(vz)};
+                positive(rain + precip + icePrecip - rainLoss), clamp(heat, -1), clamp(pressure), clamp(vx), clamp(vz)};
             water.add(output[x].c, output[x].ice, output[x].rain);
         }
         nextActivity[centerRow] = water.phases();

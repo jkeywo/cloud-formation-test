@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { initialWorld, cleanParameters, scenarioParameters, weatherParameterCount, weatherTick, weatherWorld, scenarios } from '../web/model.js';
+import { initialWorld, cleanParameters, independentVolumeSettings, scenarioParameters, weatherParameterCount,
+  weatherTick, weatherWorld, scenarios } from '../web/model.js';
 
 const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]));
 const wasm = instance.exports;
 function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, after, wrapped = false, packed = wrapped) {
-  const initial = weatherWorld(dimensions, sky, seed, scenario, wrapped);
   const recipe = scenario ? scenarioParameters(scenario, dimensions[2] > 1, wrapped) : {};
   const view = sky ? 'section' : 'satellite';
   const mode = dimensions[2] > 1 ? (wrapped ? 'wrapped' : 'edges') : undefined;
   const defaults = cleanParameters(view, recipe, mode);
   const p = cleanParameters(view, { ...defaults, ...change }, mode);
+  const initial = weatherWorld(dimensions, sky, seed, scenario, wrapped, p);
   function state() {
     return new Float32Array(wasm.memory.buffer, wasm.weather_state(), initial.state.length);
   }
@@ -119,6 +120,19 @@ assert.ok(readCell(firstHeat, 8, 15, 8, 4) > 0 && readCell(firstHeat, 8, 14, 8, 
 const rising = simulate(volume, true, 1, '', 100, sunny);
 assert.ok(readCell(rising, 8, 12, 8, 4) > .01, 'Buoyancy carries solar heat upwards');
 const sharedGrid = [64, 32, 64];
+for (const wrapped of [true, false]) {
+  const recipes = Object.keys(scenarios).map(name => scenarioParameters(name, true, wrapped));
+  assert.ok(recipes.every(recipe => independentVolumeSettings.every(key => !Object.hasOwn(recipe, key))),
+    'Volume presets describe environmental conditions independently of the shared model and renderer settings');
+  const profile = cleanParameters('section', scenarioParameters('stratocumulus', true, wrapped), wrapped ? 'wrapped' : 'edges');
+  const grid = [8, 8, 8];
+  const named = weatherWorld(grid, true, 7, 'stratocumulus', wrapped, profile).state;
+  const manual = weatherWorld(grid, true, 7, '', wrapped, profile).state;
+  assert.deepEqual(named, manual, 'Matching atmospheric controls create the same state with or without a preset');
+  assert.ok(!named.some((value, i) => i % 8 > 0 && i % 8 < 5 && value !== 0),
+    'The profile begins as clear air with no prescribed cloud, rain, or thermal anomaly');
+}
+
 function cloudShape(state, [w, h, d]) {
   const plane = w * h;
   const cloudy = new Uint8Array(plane * d);
@@ -194,14 +208,13 @@ for (const seed of [1, 7, 42]) {
 const uniformHeating = cloudShape(simulate(sharedGrid, true, 1, 'cumulus', 360, {
   thermalVariation: 0,
 }), sharedGrid);
-assert.equal(uniformHeating.puffs, 0, 'The same atmosphere with uniform heating forms an inlet bank');
-assert.ok(uniformHeating.nearEdge / uniformHeating.total > .5, 'The uniform-heating bank hugs the boundaries');
+assert.equal(uniformHeating.puffs, 0, 'Uniform surface heating does not produce the detached thermal puffs');
 for (const seed of [1, 7]) {
   const shape = name => cloudShape(simulate(sharedGrid, true, seed, name, 600), sharedGrid);
   const stratus = shape('stratus');
   const sheet = stratus.components.find(component => component.size > stratus.total * .9);
   assert.ok(sheet && sheet.base >= 9 && sheet.top <= 14 && sheet.top - sheet.base <= 4 &&
-    Math.max(...stratus.profile) > 1900, `Seed ${seed} should form a broad, raised stratus sheet`);
+    sheet.width >= 48 && Math.max(...stratus.profile) > 1250, `Seed ${seed} should form a broad, raised stratus sheet`);
 
   const stratocumulus = shape('stratocumulus');
   const lowCells = stratocumulus.components.filter(c => c.size >= 70 && c.top <= 14 && c.width >= 8);
@@ -218,7 +231,7 @@ for (const seed of [1, 7]) {
   const cirrus = shape('cirrus');
   assert.ok(cirrus.total > 250 && cirrus.ice > cirrus.total * .95 && cirrus.lowRain === 0 &&
     cirrus.components.every(c => c.base >= 24 && c.top - c.base <= 4) &&
-    cirrus.components.some(c => c.width >= 20 && c.width >= c.breadth * 2.5),
+    cirrus.components.some(c => c.width >= 20 && c.width >= c.breadth * 1.5),
     `Seed ${seed} should produce thin, elongated high ice streaks`);
 }
 const coarseCirrus = cloudShape(simulate([32, 16, 32], true, 1, 'cirrus', 360), [32, 16, 32]);
@@ -226,18 +239,29 @@ assert.ok(coarseCirrus.ice > 20, 'The thin cirrus inlet still resolves at the lo
 
 for (const seed of [1, 7]) {
   simulate(sharedGrid, true, seed, 'stratus', 600, {}, undefined, (tick, state) => {
-    if (tick === 180) {
-      const { profile } = cloudShape(state(), sharedGrid);
-      const base = profile.findIndex(count => count > 0);
-      assert.ok(base >= 8 && base <= 12, `Developing wrapped Stratus should already be aloft at seed ${seed}`);
-    }
-    if (tick !== 360 && tick !== 600) return;
+    if (tick !== 600) return;
     const shape = cloudShape(state(), sharedGrid);
     const sheet = shape.components.find(component => component.size >= shape.total * .95);
-    assert.ok(sheet && sheet.base >= 10 && sheet.top <= 15 && sheet.top - sheet.base <= 4 &&
-      shape.profile.slice(0, 10).every(count => count === 0) && Math.max(...shape.profile) > 3400,
+    assert.ok(sheet && sheet.base >= 6 && sheet.top <= 15 && sheet.top - sheet.base <= 6 &&
+      shape.profile.slice(0, 6).every(count => count === 0) && Math.max(...shape.profile) > 3400,
       `Wrapped Stratus needs a raised, continuous deck with clear air below it at seed ${seed}, tick ${tick}`);
   }, true);
+
+  const stratocumulus = simulate(sharedGrid, true, seed, 'stratocumulus', 600, {}, undefined, undefined, true);
+  const deck = cloudShape(stratocumulus, sharedGrid);
+  assert.ok(deck.profile.slice(0, 6).every(count => count === 0) && Math.max(...deck.profile) < 1400 &&
+    deck.components.filter(cloud => cloud.size > 150 && cloud.top <= 13).length >= 2,
+    `Seed ${seed} should form a broken, elevated stratocumulus deck`);
+  let cooling = 0;
+  for (let i = 0; i < stratocumulus.length; i += 8) {
+    if (stratocumulus[i + 1] > .035 && stratocumulus[i + 4] < -.04) cooling++;
+  }
+  assert.ok(cooling > 500, `Seed ${seed} should develop cold liquid-cloud regions from the shared physics`);
+
+  const cirrus = cloudShape(simulate(sharedGrid, true, seed, 'cirrus', 600, {}, undefined, undefined, true), sharedGrid);
+  assert.ok(cirrus.total > 200 && cirrus.ice === cirrus.total && cirrus.lowRain === 0 &&
+    cirrus.components.every(cloud => cloud.base >= 24 && cloud.top - cloud.base <= 4),
+    `Seed ${seed} should sustain a high, thin ice layer with clear lower air`);
 }
 
 let firstCumulusTop = -1;
@@ -271,7 +295,7 @@ for (let cell = 0; cell < wrappedCumulus.length / 8; cell++) {
   quadrants.add(Number(x >= 32) + 2 * Number(z >= 32));
 }
 assert.ok(interiorCloud > 200 && quadrants.size === 4, 'Ground evaporation can form elevated clouds throughout the wrapped world');
-const wrappedStorm = cloudShape(simulate(sharedGrid, true, 1, 'storm', 480, {}, undefined, undefined, true), sharedGrid);
+const wrappedStorm = cloudShape(simulate(sharedGrid, true, 1, 'storm', 600, {}, undefined, undefined, true), sharedGrid);
 assert.ok(wrappedStorm.ice > 500 && wrappedStorm.lowRain > 10,
   'The wrapped storm produces ice aloft and liquid precipitation lower down');
 

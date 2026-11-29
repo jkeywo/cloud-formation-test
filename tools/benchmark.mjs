@@ -12,7 +12,7 @@ for (const file of files) {
     const dimensions = [width, width / 2, width];
     const seed = 1, scenario = 'cumulus';
     const settings = cleanParameters('section', scenarioParameters(scenario, true, wrapped), mode);
-    const { state } = weatherWorld(dimensions, true, seed, scenario, wrapped);
+    const { state } = weatherWorld(dimensions, true, seed, scenario, wrapped, settings);
     const warmup = 120, ticks = width === 128 ? 30 : 80;
     const inputs = Array.from({ length: warmup + ticks }, (_, tick) =>
       weatherTick(settings, tick, dimensions, true, 0, seed, wrapped));

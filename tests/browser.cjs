@@ -190,11 +190,26 @@ async function checkWrapped(page, parity) {
   assert.ok(await page.locator('#moisture').isVisible());
   assert.equal(await page.locator('#moisture').getAttribute('aria-label'), 'Ground evaporation');
   await selectScenario(page, 'cumulus');
-  const base = page.getByRole('slider', { name: 'Condensation level' });
+  const base = page.getByRole('slider', { name: 'Minimum cloud altitude' });
+  const originalHeight = await base.inputValue();
   await base.fill('0.4');
   assert.equal(await base.getAttribute('aria-valuetext'), '40%');
-  await page.getByRole('slider', { name: 'Precipitation efficiency' }).fill('1');
+  const rain = page.getByRole('slider', { name: 'Precipitation efficiency' });
+  const originalRain = await rain.inputValue();
+  await rain.fill('1');
   assert.equal(await base.inputValue(), '0.4');
+  await selectScenario(page, 'stratocumulus');
+  assert.equal(await base.inputValue(), '0.4');
+  assert.equal(await rain.inputValue(), '1');
+  const humidity = page.getByRole('slider', { name: 'Boundary-layer relative humidity' });
+  assert.ok(Number(await humidity.inputValue()) > .6);
+  const before = await page.evaluate(async () => (await cloudFormationTest.snapshot({ full: true })).fields[64 * 31 * 8]);
+  await humidity.fill('0.4');
+  await page.locator('#restart').click();
+  const after = await page.evaluate(async () => (await cloudFormationTest.snapshot({ full: true })).fields[64 * 31 * 8]);
+  assert.ok(after < before, 'Manual humidity settings change the same initialized atmosphere as the preset');
+  await base.fill(originalHeight);
+  await rain.fill(originalRain);
   await selectScenario(page, 'cumulus');
   await page.locator('#step').click();
   await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
@@ -361,7 +376,7 @@ async function gpu(page, shared = false) {
     if (shared) await page.evaluate(() => {
       cloudFormationTest.setParameter('inletVariation', .35);
       cloudFormationTest.setParameter('inletRipple', .04);
-      cloudFormationTest.setParameter('inversionCooling', .03);
+      cloudFormationTest.setParameter('inversionStrength', .19);
     });
     await page.evaluate(() => { window.cpuFixtures = []; });
     for (const backend of ['cpu', 'gpu']) {
@@ -396,7 +411,8 @@ async function gpu(page, shared = false) {
           let cell = 0;
           let changed = 0;
           for (let index = 0; index < state.length; index++) {
-            if (!Number.isFinite(state[index]) || state[index] < 0 || state[index] > 1) {
+            const lower = shared && index % 8 === 4 ? -1 : 0;
+            if (!Number.isFinite(state[index]) || state[index] < lower || state[index] > 1) {
               return { invalid: index, value: state[index] };
             }
             const error = Math.abs(state[index] - window.cpuFixtures[tick][index]);

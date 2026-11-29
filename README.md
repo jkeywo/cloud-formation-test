@@ -23,7 +23,7 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 - In **Edge inflow**, drag to apply **Moisture**, **Dry air**, **High pressure**, **Low pressure**, or **Inflow velocity** at the nearest face. **Pin source** makes the selected condition persistent. Choose a source from the list to move or delete it. The independent 2D worlds retain their original tools.
 - **Pause** freezes the simulation. Faint brush marks show pending input. **Step** applies pending input as it advances the simulation. A long queue can span multiple ticks. **Restart** rebuilds the active world from its seed, clears brushes and pins, and keeps the pause state.
 - **Cloud water** displays shaded liquid clouds, cool-toned ice, and rain below the cloud base. **Vapour** displays the model’s moisture field.
-- The six numbered slots autosave parameters and brush settings. **Load scenario** applies its atmospheric conditions to the active slot and restarts the scene. **Reset preset** restores defaults for the active slot. Source positions are session state and are cleared by restart or reload.
+- The six numbered slots autosave parameters and brush settings. **Load scenario** sets the atmospheric conditions and restarts the scene. In 3D, the existing cloud-process and appearance settings carry over between scenarios. **Reset preset** restores defaults for the active slot. Source positions are session state and are cleared by restart or reload.
 
 ### Weather sliders
 
@@ -33,23 +33,26 @@ Heights and layer thicknesses are percentages of the simulated column. Relative 
 | --- | --- |
 | **Wind from**, **Inflow speed**, **Vertical speed shear** | The bearing is measured clockwise from north in the direction the wind comes from. A 270° westerly moves from left to right in Satellite view. Positive shear strengthens the incoming wind with altitude and negative shear weakens it. Pressure gradients drive the interior wind. [National Weather Service wind direction](https://forecast.weather.gov/glossary.php?word=WIND+DIRECTION) |
 | **Solar ground heating**, **Ground evaporation**, **Day–night cycle duration** | Surface heating supplies buoyancy and evaporation supplies vapour. The cycle duration changes how quickly heating varies and preserves the current phase. In **Edge inflow**, the forcing cycle also sets the period of the incoming pressure variations. |
-| **Atmospheric stability**, **Inversion height**, **Cooling near inversion** | Greater stability damps vertical motion. A lower inversion limits the depth of thermals. Independent cooling near the inversion lowers the saturation threshold there, favouring a cloud deck. [National Weather Service boundary layer material](https://www.weather.gov/media/zhu/ZHU_Training_Page/clouds/planetary_boundary_layer/2.4_cloudy_bl.pdf) |
-| **Condensation level**, **Air temperature offset**, **Reference freezing level** | Condensation level sets a lower bound for cloud in 3D. The air still has to saturate above it. Warmer air needs more vapour to saturate and raises the onset of ice formation. The freezing-level control moves the reference height for that transition. |
-| **Condensation rate**, **Cloud evaporation rate**, **Precipitation efficiency** | The first two set how quickly vapour and cloud water change phase. Precipitation efficiency controls the conversion of cloud into falling precipitation. The prescribed condensation level has its own slider. |
+| **Atmospheric stability**, **Inversion height**, **Inversion strength** | Greater stability damps vertical motion. A lower inversion limits the depth of thermals. A stronger inversion raises the temperature of the air above it, which makes saturation harder there. |
+| **Initial moisture** | In 3D, the boundary-layer and free-atmosphere relative humidity set the starting moisture profile. The readouts use liquid-water saturation as the reference. The moist-layer controls describe an optional layer within that profile. Restart applies the profile. In Edge inflow, the moist-layer altitude and thickness also describe the incoming layer. |
+| **Air temperature offset**, **Reference freezing level**, **Minimum cloud altitude** | Warmer air needs more vapour to saturate and raises the onset of ice formation. The freezing-level control moves that transition. Minimum cloud altitude sets the numerical lower bound for visible cloud in 3D. |
+| **Condensation rate**, **Cloud evaporation rate**, **Precipitation efficiency** | The first two set how quickly vapour and cloud water change phase. Precipitation efficiency controls the conversion of cloud into falling precipitation. |
 
 ## Cloud scenarios
 
 | Scenario | Try adjusting |
 | --- | --- |
 | Cumulus | Seeded surface heating creates thermals that peak at different times. Adjust **Surface heating contrast** to compare local thermals with broad heating. **Moist convection feedback** controls cooling in rising air and the heat exchange from condensation and evaporation. |
-| Stratus | A stable inversion forms a continuous deck with a clear air gap above the surface. Adjust **Inversion height** and **Cooling near inversion** to change where the deck develops. In Edge inflow, the moist-layer altitude also affects where it forms. |
-| Stratocumulus | A shallow inversion limits seeded thermals to low cells. Adjust **Cooling near inversion** and **Surface heating contrast** to change the gaps. |
-| Cumulonimbus | A narrow moist inflow feeds a deep tower. Upper wind spreads the ice canopy and rain falls beneath. |
-| Cirrus | Patchy high-level inflow creates thin ice streaks. Change the inflow layer thickness and shear to vary their shape. |
+| Stratus | A moist layer in a stable atmosphere develops into a deck with clear air below it. Adjust **Inversion height** and **Initial moist-layer altitude** in Wrapped to change where the deck develops. |
+| Stratocumulus | A moist low layer beneath drier air develops a broken deck under weak surface heating. Cooling at exposed cloud tops drives descending air. |
+| Cumulonimbus | Strong surface heating and low stability support deep convection in Wrapped. Edge inflow also feeds the tower with a narrow stream of moist air. Cold air aloft supports ice, and rain falls beneath. |
+| Cirrus | The Wrapped preset starts with a patchy cold and moist upper layer. Ice can grow there at humidity below liquid-water saturation. Edge inflow supplies a thin, humid upper layer. |
 
 The 3D automaton updates pressure from local convergence and accelerates air down pressure gradients. In **Wrapped**, water moves by shared fluxes between cells. Condensation, evaporation in the air, freezing, and melting transfer water between fields. **Ground evaporation** adds vapour at the bottom layer. Rain can evaporate on the way down, and whatever reaches the ground leaves the atmospheric budget. The ground uses a prescribed wetness pattern and has no simulated reservoir. **Solar ground heating** supplies heat at the bottom layer. The cap limits rise, and cooler air can descend. The ceiling and ground close the vertical air boundaries. **Edge inflow** and the 2D compatibility mode keep their original source and sink rules.
 
-The 3D model approximates a condensation level above the surface. Below this level, rising moisture stays as vapour and any cloud droplets mixed downward evaporate. This lets a visible cloud start aloft and grow above its base. The **Vapour** view shows how moisture reaches that height.
+In 3D, exposed liquid cloud tops lose heat through a local approximation of longwave radiation. Cloud directly overhead shields the layer below, and moist overlying air reduces the cooling. The model carries the resulting colder air in the same heat field as solar warming. The rule applies in both worlds and across all scenarios. [Cloud-topped boundary layers](https://www.weather.gov/media/zhu/ZHU_Training_Page/clouds/planetary_boundary_layer/2.4_cloudy_bl.pdf)
+
+Liquid water and ice have separate saturation thresholds in 3D. Below the minimum cloud altitude, moisture stays as vapour and cloud mixed downward evaporates. Cloud can form higher up wherever the air saturates. The **Vapour** view shows the moisture field.
 
 Heating patches, surface wetness and inlet variation evolve by blending seeded noise fields over simulation time. Wrapped surface noise stays continuous across both horizontal seams. Rendered cloud texture also moves with the simulation clock and freezes when paused.
 
@@ -71,7 +74,7 @@ Run `node tests/browser.cjs --volume-touch` to test touch painting, pin editing,
 
 ### Shared-volume performance
 
-Use `node tools/benchmark.mjs build/cloud.wasm` to measure the Wasm simulation independently of browser rendering and the 60 Hz playback target. Pass multiple binaries to compare builds. The benchmark starts from the Cumulus preset with seed 1, warms up for 120 ticks, and takes the median of three runs.
+Use `node tools/benchmark.mjs build/cloud.wasm` to measure the Wasm simulation independently of browser rendering and the 60 Hz playback target. Pass multiple binaries implementing the same model to compare builds. The benchmark starts from the Cumulus preset with seed 1, warms up for 120 ticks, and takes the median of three runs. The table records the workload used for the SIMD optimization release.
 
 | World | Grid | Before (0165f91) | Optimized Wasm | Speedup |
 | --- | --- | ---: | ---: | ---: |
@@ -98,7 +101,7 @@ cloudFormationTest.startBenchmark()
 cloudFormationTest.stopBenchmark()
 ```
 
-The report includes achieved simulation Hz, mean FPS, and p50/p95/p99 frame intervals. CPU timings include time per simulation tick and time per frame to prepare and submit the WebGL draw. WebGPU reports compute and render pass times when timestamp queries are available. GPU frame counters use completed submissions. Software-adapter results are functional checks. Use a hardware-backed browser for throughput measurements. `await cloudFormationTest.snapshot()` returns metadata and interleaved vapour and total cloud. Pass `{ full: true }` to inspect the full cell records. The first four fields are vapour, liquid cloud, ice, and rain. In 3D, the next four are heat, pressure, X velocity, and Z velocity. Pressure and velocities use `0.5` as neutral. The independent 2D worlds use these slots for local lift, seeded forcing, source phase, and moist-layer offset. GPU snapshots use explicit readback.
+The report includes achieved simulation Hz, mean FPS, and p50/p95/p99 frame intervals. CPU timings include time per simulation tick and time per frame to prepare and submit the WebGL draw. WebGPU reports compute and render pass times when timestamp queries are available. GPU frame counters use completed submissions. Software-adapter results are functional checks. Use a hardware-backed browser for throughput measurements. `await cloudFormationTest.snapshot()` returns metadata and interleaved vapour and total cloud. Pass `{ full: true }` to inspect the full cell records. The first four fields are vapour, liquid cloud, ice, and rain. In 3D, the next four are the signed heat anomaly, pressure, X velocity, and Z velocity. Pressure and velocities use `0.5` as neutral. The independent 2D worlds use these slots for local lift, seeded forcing, source phase, and moist-layer offset. GPU snapshots use explicit readback.
 
 ## GitHub Pages
 

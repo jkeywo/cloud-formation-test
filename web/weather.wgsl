@@ -52,8 +52,9 @@ fn index(x: i32, y: i32, z: i32, dims: vec3i, sky: bool) -> u32 {
 }
 fn verticalFlux(below: Cell, above: Cell, height: f32) -> f32 {
     let inversion = .12 + .88 * unit((p(16) - height) * 11 + .45);
-    let anomaly = (below.air.x + above.air.x) * .5 - (.025 + p(24) * .105);
-    return clamp(anomaly * (1.35 - p(15)) * inversion * .9
+    let anomaly = (below.air.x + above.air.x) * .5 - (.025 + p(24) * .105) * unit(p(12) * .45);
+    let response = select(1.,1.35,anomaly >= 0) - p(15);
+    return clamp(anomaly * response * inversion * .9
         + (below.air.y - above.air.y) * .10 - (below.water.w + above.water.w) * .06, -.14, .14);
 }
 
@@ -233,39 +234,55 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     var cloud = boundWater(water.y,wrapped);
     var ice = boundWater(water.z,wrapped);
     var rain = select(select(0, unit(a.water.w + wx * (nx.w - a.water.w) + .64 * (down.w - a.water.w)), sky),max(0,water.w),wrapped);
-    let inversionWarmth = select(.17,.24 + .08 * p(24),wrapped);
-    let saturation = select(.68 - p(12) * forcing * .30,clamp(.78 + p(17) * .16 +
+    if (open && sky && a.water.y > 0) {
+        let aboveAltitude = 1 - f32(max(0,y - 1)) / f32(dims.y - 1);
+        let aboveCap = unit((p(16) - altitude) * 11 + .45 - layerStep);
+        let overheadSaturation = clamp(.78 + p(17) * .16 - p(13) * aboveAltitude * .73
+            + (1 - aboveCap) * p(32) + unit(1 - aboveAltitude * 9) * .19, .09, 1);
+        let skyExposure = select(1 - unit((down.y + down.z) * 8),1,y == 0);
+        let dryAir = select(1 - unit(down.x / overheadSaturation),1,y == 0);
+        localLift -= .020 * unit(a.water.y * 8) * skyExposure * (.18 + .82 * dryAir);
+    }
+    let inversionWarmth = select(.17,p(32),open);
+    let liquidSaturation = select(.68 - p(12) * forcing * .30,clamp(.78 + p(17) * .16 +
         select(0,localLift * .14 - max(0,uy) * .36 * p(27),open) - p(13) * altitude * .73
-        - layer * select(.19 * p(15),p(32),open) + (1 - cap) * inversionWarmth + ground * .19, .09, 1),sky);
+        - select(layer * .19 * p(15),0,open) + (1 - cap) * inversionWarmth + ground * .19, .09, 1),sky);
+    let iceSaturation = liquidSaturation * select(1.,1 - .18 * cold,open);
     let cloudLayer = select(1.,unit((altitude - p(35)) * 24),open && sky);
-    let excess = vapour - saturation;
-    let condensed = max(0, excess) * p(10) * cloudLayer;
+    let liquidExcess = vapour - liquidSaturation;
+    let iceExcess = vapour - iceSaturation;
+    let toLiquid = max(0, liquidExcess) * p(10) * cloudLayer * (1 - cold);
+    let toIce = max(0, iceExcess) * p(10) * cloudLayer * cold;
+    let condensed = toLiquid + toIce;
     vapour -= condensed;
-    cloud += condensed * (1 - cold);
-    ice += condensed * cold;
+    cloud += toLiquid;
+    ice += toIce;
     let freeze = cloud * cold * .075;
-    let melt = ice * (1 - cold) * .035;
+    let aboveFreezing = select(1 - cold,unit((p(18) + p(17) * .19 - altitude) * 7),open);
+    let melt = ice * aboveFreezing * .035;
     cloud += melt - freeze;
     ice += freeze - melt;
     let warmLayerTop = .095 + .162 * (1 - p(15));
     let warmAir = select(0, unit((warmLayerTop - altitude) * 17), sky && !wrapped);
-    let drying = max(0, -excess) * p(11) + warmAir * (cloud + ice) * .42;
+    let warmDrying = warmAir * (cloud + ice) * .42;
+    let drying = max(0, -liquidExcess) * p(11) + warmDrying;
     let retainedCloud = cloud * cloudLayer;
     let retainedIce = ice * cloudLayer;
     let dryCloud = min(retainedCloud, drying);
     let lostCloud = cloud - retainedCloud + dryCloud;
-    let lostIce = ice - retainedIce + min(retainedIce, (drying - dryCloud) * .55);
+    let iceDrying = select(drying - dryCloud,max(0, -iceExcess) * p(11) + warmDrying,open);
+    let lostIce = ice - retainedIce + min(retainedIce, iceDrying * .55);
     cloud -= lostCloud;
     ice -= lostIce;
     vapour += lostCloud + lostIce;
     if (open) { localLift += p(27) * .30 * (condensed - lostCloud - lostIce); }
     let precip = select(0, max(0, cloud - (.24 - .15 * p(20))) * p(20) * .18, sky);
     let icePrecip = select(0,max(0,ice - .20) * p(20) * .075,wrapped);
-    let rainLoss = min(rain, max(0, saturation - vapour) * .07);
+    let rainLoss = min(rain, max(0, liquidSaturation - vapour) * .07);
     rain = (rain + precip + icePrecip - rainLoss) * select(1, .68, !wrapped && y == dims.y - 1);
     let retained = select(1,1 - max(0,-inwardX * ux) * .38 - max(0,-inwardZ * uz) * .38,sides);
     let finalWater = vec4f(vapour + rainLoss, (cloud - precip) * (1 - exchange * .8),
         (ice - icePrecip) * (1 - exchange * .45), rain) * retained;
     next[i] = Cell(select(clamp(finalWater,vec4f(0),vec4f(1)),max(vec4f(0),finalWater),wrapped),
-        clamp(vec4f(localLift * retained,pressure,vx,vz),vec4f(0),vec4f(1)));
+        clamp(vec4f(localLift * retained,pressure,vx,vz),vec4f(select(0.,-1.,open),0,0,0),vec4f(1)));
 }

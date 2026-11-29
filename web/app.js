@@ -1,4 +1,4 @@
-import { cleanParameters, scenarioParameters, scenarios, views, weatherTick, weatherWorld } from './model.js';
+import { cleanParameters, independentVolumeSettings, scenarioParameters, scenarios, views, weatherTick, weatherWorld } from './model.js';
 import { cpuRenderer, loadCpu } from './cpu.js';
 import { brushBatch, cleanBrush, setUpBrush } from './brush.js';
 import { orbitCamera } from './orbit.js';
@@ -29,13 +29,14 @@ function loadSettings() {
     slot: Number.isInteger(raw?.slot) && raw.slot >= 0 && raw.slot < 6 ? raw.slot : 0,
     slots: colours.map((_, index) => {
       const old = raw?.slots?.[index];
+      const scenario = Object.hasOwn(scenarios, old?.scenario) ? old.scenario : '';
       return {
         satellite: cleanParameters('satellite', old?.satellite),
         section: cleanParameters('section', old?.section, volume ? 'edges' : undefined),
-        wrapped: cleanParameters('section', old?.wrapped ?? scenarioParameters(
-          Object.hasOwn(scenarios, old?.scenario) ? old.scenario : 'cumulus', true, true), 'wrapped'),
+        wrapped: cleanParameters('section', { ...scenarioParameters(scenario || 'cumulus', true, true),
+          ...old?.wrapped }, 'wrapped'),
         brush: cleanBrush(old?.brush),
-        scenario: Object.hasOwn(scenarios, old?.scenario) ? old.scenario : '',
+        scenario,
       };
     }),
   };
@@ -94,7 +95,7 @@ function world() {
   if (!current) {
     const { volumeSize, size } = settings;
     const dimensions = volume ? [volumeSize, volumeSize / 2, volumeSize] : [size, size, 1];
-    const initial = weatherWorld(dimensions, key === 'section', settings.seed, slot().scenario, wrapped());
+    const initial = weatherWorld(dimensions, key === 'section', settings.seed, slot().scenario, wrapped(), preset());
     current = backend === 'gpu'
       ? { tick: 0, dimensions, gpu: gpu.world(initial, key === 'section', wrapped()) }
       : { tick: 0, ...initial };
@@ -185,12 +186,7 @@ function fallback(message) {
 
 function updateParameter(name, value) {
   if (!Object.hasOwn(preset(), name) || !Number.isFinite(value)) return false;
-  const previous = preset();
-  const next = { ...previous, [name]: value };
-  if (volume && name === 'inversionCooling') {
-    next.capCooling = Math.max(0, Math.min(.3, value)) + .19 * previous.stability;
-  }
-  slot()[presetKey()] = cleanParameters(activeView(), next, volumeMode());
+  slot()[presetKey()] = cleanParameters(activeView(), { ...preset(), [name]: value }, volumeMode());
   save();
   dirty = true;
   return true;
@@ -305,7 +301,10 @@ for (const [id, scenario] of Object.entries(scenarios)) element('scenario').add(
 element('load-scenario').onclick = () => {
   const name = element('scenario').value;
   slot().scenario = name;
-  slot()[volume ? presetKey() : 'section'] = cleanParameters('section', scenarioParameters(name, volume, wrapped()), volumeMode());
+  const target = volume ? presetKey() : 'section';
+  const preserved = Object.fromEntries((volume ? independentVolumeSettings : ['opacity'])
+    .map(key => [key, slot()[target][key]]));
+  slot()[target] = cleanParameters('section', { ...scenarioParameters(name, volume, wrapped()), ...preserved }, volumeMode());
   if (!volume) settings.view = 'section';
   save();
   buildControls();
