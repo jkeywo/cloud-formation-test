@@ -164,6 +164,39 @@ async function checkViews(page, canvasId) {
   await page.locator('#field').selectOption('cloud');
 }
 
+async function checkSettingInfo(page) {
+  await page.locator('#section').click();
+  const before = await snapshot(page);
+  const settings = await page.evaluate(() => cloudFormationTest.settings().parameters);
+  const controls = await page.locator('input, select').evaluateAll(inputs => inputs.map(input => ({
+    id: input.id,
+    title: input.getAttribute('aria-label') ?? input.labels[0]?.textContent,
+    hasHelp: input.labels[0]?.nextElementSibling?.classList.contains('setting-info-button'),
+  })));
+  const dialog = page.getByRole('dialog');
+  for (const { id, title, hasHelp } of controls) {
+    assert.ok(hasHelp, id + ' has an info button by its label');
+    const button = page.getByRole('button', { name: 'About ' + title, exact: true });
+    await button.click();
+    await dialog.getByRole('heading', { name: title, exact: true }).waitFor();
+    assert.ok(await dialog.locator('#setting-info-physical').textContent());
+    assert.ok(await dialog.locator('#setting-info-model').textContent());
+    assert.match(await dialog.getByRole('link').getAttribute('href'), /^https:\/\//);
+    assert.equal(await dialog.getByRole('link').getAttribute('target'), '_blank');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+  }
+
+  const heating = page.getByRole('button', { name: 'About Solar ground heating' });
+  await heating.focus();
+  await page.keyboard.press('Enter');
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.ok(await heating.evaluate(button => button === document.activeElement));
+  assert.deepEqual(await page.evaluate(() => cloudFormationTest.settings().parameters), settings);
+  assert.deepEqual(await snapshot(page), before);
+}
+
 async function rotateVolume(page) {
   const canvas = page.locator('#cpu');
   assert.equal(await page.locator('#orbit').getAttribute('aria-pressed'), 'true');
@@ -221,6 +254,7 @@ async function cpu(page, browser, url) {
   await checkVolumeResolution(page);
   await checkViews(page, '#cpu');
   await checkPresets(page);
+  await checkSettingInfo(page);
   const phase = await page.evaluate(() => cloudFormationTest.settings().forcingPhase);
   await page.locator('#sourceCycle').fill('20');
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().forcingPhase), phase);
@@ -304,9 +338,8 @@ async function main() {
       '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader'] : [],
   });
   try {
-    const page = await browser.newPage(volumeTouch ? {
-      viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
-    } : { viewport: { width: 1320, height: 880 } });
+    const mobile = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+    const page = await browser.newPage(volumeTouch ? mobile : { viewport: { width: 1320, height: 880 } });
     if (gpuTest) await page.addInitScript(() => {
       if (!navigator.gpu) return;
       const requestDevice = GPUAdapter.prototype.requestDevice;
@@ -336,6 +369,20 @@ async function main() {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.locator('#section').click();
       await page.screenshot({ path: 'artifacts/cross-section-mobile.png', fullPage: true });
+
+      const popupPage = await browser.newPage(mobile);
+      await open(popupPage, url);
+      await popupPage.locator('#section').click();
+      const info = popupPage.getByRole('button', { name: 'About Cross-section depth' });
+      await info.scrollIntoViewIfNeeded();
+      await info.tap();
+      const dialog = popupPage.getByRole('dialog', { name: 'Cross-section depth' });
+      await dialog.waitFor();
+      const bounds = await dialog.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
+      await dialog.getByRole('button', { name: 'Close' }).tap();
+      await dialog.waitFor({ state: 'hidden' });
+      await popupPage.close();
     } else {
       await (cumulusPreview ? previewCumulus(page) : scenarioPreview ? previewScenarios(page)
         : volumeTest ? volume(page) : gpuTest ? gpu(page) : cpu(page, browser, url));
@@ -346,7 +393,7 @@ async function main() {
     if (!volumeTest && !scenarioPreview && !cumulusPreview) {
       console.log(volumeTouch ? 'Touch rotation and volume views passed.'
         : gpuTest ? 'WebGPU and CPU parity, resolution and fallback passed.'
-        : 'Browser views, presets, saved settings, resolution and fallback passed.');
+        : 'Browser views, presets, setting popups, saved settings, resolution and fallback passed.');
     }
   } finally {
     await browser.close();

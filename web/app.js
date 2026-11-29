@@ -2,6 +2,7 @@ import { cleanParameters, independentSettings, scenarios, weatherTick, weatherWo
 import { cpuRenderer, loadCpu } from './cpu.js';
 import { orbitCamera } from './orbit.js';
 import { buildWeatherControls } from './controls.js';
+import { addSettingInfo } from './setting-info.js';
 
 const element = id => document.getElementById(id);
 const key = 'cloud-formation-test.settings.v1';
@@ -415,6 +416,9 @@ window.cloudFormationTest = {
   },
 };
 
+for (const label of document.querySelectorAll('[data-setting-info]')) {
+  addSettingInfo(label, label.htmlFor, label.dataset.settingInfo || undefined);
+}
 buildControls();
 sync();
 try {

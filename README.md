@@ -1,6 +1,6 @@
 # Cloud Formation Lab
 
-A browser lab for cloud formation cellular automata, following the CPU/GPU workflow of [Boids-test](https://github.com/jkeywo/boids-test). Paint moisture, dry air or lift into the atmosphere and watch patches, decks, storm towers and ice clouds evolve. The model uses qualitative rules for experimentation.
+A browser lab for cloud formation cellular automata, following the CPU/GPU workflow of [Boids-test](https://github.com/jkeywo/boids-test). Adjust atmospheric conditions and watch patches, decks, storm towers and ice clouds evolve. The model uses qualitative rules for experimentation.
 
 ## Run locally
 
@@ -19,12 +19,13 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 - Air and clouds cross each horizontal seam into the opposite side of the world. The ground supplies heat and evaporation, and falling rain drains out at the ground.
 - **Satellite** projects the atmosphere from above. **Cross-section** shows a vertical slice at the selected depth. All three views share the same atmosphere. Each compute backend resumes its previous atmosphere when selected.
 - **Simulation** → **Resolution** offers **32 × 32 × 16**, **64 × 64 × 32** (default), **128 × 128 × 64**, and **256 × 256 × 64**. The largest grid adds horizontal detail and needs more memory. Changing the resolution or seed restarts the atmosphere on both backends.
+- **Seed** selects repeatable spatial patterns for the initial humidity, surface heating and ground wetness.
 - **Pause** freezes the simulation, **Step** advances it one tick, and **Restart** rebuilds the active atmosphere from its current seed and conditions.
 - The six numbered slots autosave slider values. **Load scenario** sets the atmospheric conditions and restarts both backends from clear air. Cloud-process and appearance settings carry over. **Reset preset** restores the default Cumulus settings for the active slot.
 
 ### Weather sliders
 
-Heights and layer thicknesses are percentages of the simulated column. Relative strengths and rates represent positions on the model’s control ranges. Cycle durations are in simulation seconds at 60 ticks per second. Each slider shows its effect when focused.
+Heights and layer thicknesses are percentages of the simulated column. Relative strengths and rates represent positions on the model’s control ranges. Cycle durations are in simulation seconds at 60 ticks per second. Open the **ⓘ** beside a setting for a description of the real-world process, the lab’s approximation, and a source.
 
 | Controls | Effect in the model |
 | --- | --- |

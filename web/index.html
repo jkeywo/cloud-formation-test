@@ -25,8 +25,10 @@
       <canvas id="gpu" aria-label="Cloud simulation" tabindex="0" hidden></canvas>
       <div class="viewport-top">
         <span id="view-label">3D ATMOSPHERE</span>
-        <label class="field-label" for="field">Display</label>
-        <select id="field"><option value="cloud">Cloud water</option><option value="vapour">Vapour</option></select>
+        <div class="field-controls">
+          <label class="field-label" for="field" data-setting-info>Display</label>
+          <select id="field"><option value="cloud">Cloud water</option><option value="vapour">Vapour</option></select>
+        </div>
       </div>
       <div id="legend"><span id="legend-min">Clear</span><i></i><span id="legend-max">Dense</span></div>
     </div>
@@ -47,24 +49,47 @@
   <aside aria-label="Simulation settings">
     <h2>Simulation</h2>
     <div class="setup">
-      <label>Backend <select id="backend"><option value="cpu">CPU · Wasm</option><option value="gpu">GPU · WebGPU</option></select></label>
-      <label>Resolution <select id="size" title="Changing grid resolution restarts the atmosphere"></select></label>
-      <label>Seed <input id="seed" type="number" min="0" max="4294967295" step="1"></label>
+      <div class="setting-row">
+        <div class="setting-title"><label for="backend" data-setting-info>Backend</label></div>
+        <select id="backend"><option value="cpu">CPU · Wasm</option><option value="gpu">GPU · WebGPU</option></select>
+      </div>
+      <div class="setting-row">
+        <div class="setting-title"><label for="size" data-setting-info>Resolution</label></div>
+        <select id="size"></select>
+      </div>
+      <div class="setting-row">
+        <div class="setting-title"><label for="seed" data-setting-info>Seed</label></div>
+        <input id="seed" type="number" min="0" max="4294967295" step="1">
+      </div>
     </div>
     <section class="control-group setup" aria-label="Cloud scenarios">
       <h2>Cloud scenario</h2>
-      <label>Conditions <select id="scenario"></select></label>
+      <div class="setting-row">
+        <div class="setting-title"><label for="scenario" data-setting-info>Conditions</label></div>
+        <select id="scenario"></select>
+      </div>
       <button id="load-scenario" disabled>Load scenario</button>
     </section>
     <section id="canvas-controls" class="control-group setup" aria-label="Canvas tools">
       <h2>Canvas tools</h2>
       <button id="inspect-slice">Inspect a slice</button>
       <button id="reset-camera">Reset camera</button>
-      <label id="slice-label" hidden><span id="slice-title">Depth 50%</span>
-        <input id="section-depth" aria-label="Cross-section depth" type="range" min="0" max="100" step="1" value="50"></label>
+      <div id="slice-label" class="setting-row" hidden>
+        <div class="setting-title"><label id="slice-title" for="section-depth" data-setting-info="Cross-section depth">Depth 50%</label></div>
+        <input id="section-depth" aria-label="Cross-section depth" type="range" min="0" max="100" step="1" value="50">
+      </div>
     </section>
     <div id="controls"></div>
     <button id="reset">Reset preset</button>
   </aside>
+  <dialog id="setting-info" aria-labelledby="setting-info-title" aria-describedby="setting-info-physical setting-info-model">
+    <div class="setting-info-content">
+      <h2 id="setting-info-title"></h2>
+      <p id="setting-info-physical"></p>
+      <p id="setting-info-model"></p>
+      <a target="_blank" rel="noopener"></a>
+      <form method="dialog"><button autofocus>Close</button></form>
+    </div>
+  </dialog>
 </body>
 </html>
