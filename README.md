@@ -38,6 +38,8 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 
 The 3D automaton updates pressure from local convergence and accelerates air down pressure gradients. In **Wrapped**, water moves by shared fluxes between cells. Condensation, evaporation in the air, freezing, and melting transfer water between fields. **Ground evaporation** adds vapour at the bottom layer. Rain can evaporate on the way down, and whatever reaches the ground leaves the atmospheric budget. The ground uses a prescribed wetness pattern and has no simulated reservoir. **Solar ground heating** supplies heat at the bottom layer. The cap limits rise, and cooler air can descend. The ceiling and ground close the vertical air boundaries. **Edge inflow** and the 2D compatibility mode keep their original source and sink rules.
 
+The 3D model approximates a condensation level above the surface. Below this level, rising moisture stays as vapour and any cloud droplets mixed downward evaporate. This lets a visible cloud start aloft and grow above its base. The **Vapour** view shows how moisture reaches that height.
+
 Heating patches, surface wetness and inlet variation evolve by blending seeded noise fields over simulation time. Wrapped surface noise stays continuous across both horizontal seams. Rendered cloud texture also moves with the simulation clock and freezes when paused.
 
 ## Tests and diagnostics

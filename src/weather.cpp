@@ -62,6 +62,14 @@ void weather_tick() {
         w * h * d > capacity || stamps < 0 || stamps > 128 ||
         (w & (w - 1)) || (h & (h - 1)) || (d & (d - 1))) return;
     const float xscale = w / 256.0f, yscale = h / 128.0f;
+    // A warm mixed layer holds water as vapour. Inversion cooling can put the
+    // first condensation higher, just below the cap.
+    const float mixedLayerTop = .14f + .08f * (1 - p[15]) - .09f * p[20] + .05f * p[17];
+    const float inversionBase = p[16] - .13f;
+    const float cloudBase = wrapped
+        ? mix(mixedLayerTop, max(mixedLayerTop, inversionBase), clamp((p[32] - .10f) * 8))
+        : .045f;
+    const float legacyBase = .095f + .18f * (1 - p[15]) * (1 - p[20] * .5f);
     const auto* old = states[side];
     auto* next = states[side ^ 1];
     auto id = [=](int x, int y, int z) {
@@ -75,6 +83,8 @@ void weather_tick() {
         const float cap = sky ? clamp((p[16] - altitude) * 11 + 0.45f) : 1;
         const float legacyX = clamp((p[5] + p[19] * altitude * float(sky)) * xscale, -.8f, .8f);
         const float cold = sky ? clamp((altitude - p[18] - p[17] * .19f) * 7) : 0;
+        const float cloudLayer = open && sky ? clamp((altitude - cloudBase) * 24) : 1.f;
+        const float warmAir = sky ? clamp((legacyBase - altitude) * 17) : 0;
         for (int x = 0; x < w; ++x) {
             const int i = (z * h + y) * w + x;
             const Cell a = old[i];
@@ -233,12 +243,11 @@ void weather_tick() {
                 (sky ? clamp(a.rain + wx * (nx.rain - a.rain) + .64f * (down.rain - a.rain)) : 0);
             const float heatEffect = open ? localLift * .14f - max(0, uy) * .36f * p[27] : 0;
             const float inversionWarmth = wrapped ? .24f + .08f * p[24] : .17f;
-            const float atmosphereSaturation = clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
-                - layer * (.19f * p[15] + (open ? p[32] : 0)) + (1 - cap) * inversionWarmth + ground * .19f, .09f, 1.f);
-            const float saturation = sky ? (wrapped ? max(atmosphereSaturation, 1.23f - altitude * 9) : atmosphereSaturation)
+            const float saturation = sky ? clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
+                - layer * (.19f * p[15] + (open ? p[32] : 0)) + (1 - cap) * inversionWarmth + ground * .19f, .09f, 1.f)
                 : .68f - p[12] * forcing * .30f;
             const float excess = vapour - saturation;
-            const float condensed = max(0, excess) * p[10];
+            const float condensed = max(0, excess) * p[10] * cloudLayer;
             vapour -= condensed;
             cloud += condensed * (1 - cold);
             ice += condensed * cold;
@@ -246,11 +255,12 @@ void weather_tick() {
             const float melt = ice * (1 - cold) * .035f;
             cloud += melt - freeze;
             ice += freeze - melt;
-            const float cloudBase = .095f + .18f * (1 - p[15]) * (1 - p[20] * .5f);
-            const float warmAir = sky ? clamp((cloudBase - altitude) * 17) : 0;
             const float drying = max(0, -excess) * p[11] + warmAir * (cloud + ice) * .42f;
-            const float lostCloud = min(cloud, drying);
-            const float lostIce = min(ice, (drying - lostCloud) * .55f);
+            const float retainedCloud = cloud * cloudLayer;
+            const float retainedIce = ice * cloudLayer;
+            const float dryCloud = min(retainedCloud, drying);
+            const float lostCloud = cloud - retainedCloud + dryCloud;
+            const float lostIce = ice - retainedIce + min(retainedIce, (drying - dryCloud) * .55f);
             cloud -= lostCloud;
             ice -= lostIce;
             vapour += lostCloud + lostIce;

@@ -120,6 +120,18 @@ int main() {
 
     p = reset(depth, true);
     p[33] = 1;
+    p[10] = .5f;
+    cell(3, height - 1, 1)[0] = 1.8f;
+    cell(3, height - 1, 1)[1] = .3f;
+    cell(3, height - 1, 1)[2] = .2f;
+    cell(3, height - 4, 1)[0] = 1.8f;
+    weather_tick();
+    check(cell(3, height - 1, 1)[1] == 0 && cell(3, height - 1, 1)[2] == 0 &&
+          cell(3, height - 1, 1)[0] > 1.8f && cell(3, height - 4, 1)[1] > .2f,
+          "Moist air forms cloud aloft and near-surface condensate returns to vapour");
+
+    p = reset(depth, true);
+    p[33] = 1;
     for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) cell(x, y, z)[0] = 1.25f;
     cell(3, height - 1, 1)[3] = .5f;

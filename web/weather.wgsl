@@ -224,13 +224,15 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     var ice = boundWater(water.z,wrapped);
     var rain = select(select(0, unit(a.water.w + wx * (nx.w - a.water.w) + .64 * (down.w - a.water.w)), sky),max(0,water.w),wrapped);
     let inversionWarmth = select(.17,.24 + .08 * p(24),wrapped);
-    let atmosphereSaturation = clamp(.78 + p(17) * .16 +
+    let saturation = select(.68 - p(12) * forcing * .30,clamp(.78 + p(17) * .16 +
         select(0,localLift * .14 - max(0,uy) * .36 * p(27),open) - p(13) * altitude * .73
-        - layer * (.19 * p(15) + select(0,p(32),open)) + (1 - cap) * inversionWarmth + ground * .19, .09, 1);
-    let saturation = select(.68 - p(12) * forcing * .30,
-        select(atmosphereSaturation,max(atmosphereSaturation,1.23 - altitude * 9),wrapped),sky);
+        - layer * (.19 * p(15) + select(0,p(32),open)) + (1 - cap) * inversionWarmth + ground * .19, .09, 1),sky);
+    let mixedLayerTop = .14 + .08 * (1 - p(15)) - .09 * p(20) + .05 * p(17);
+    let inversionBase = p(16) - .13;
+    let cloudBase = select(.045,mix(mixedLayerTop,max(mixedLayerTop,inversionBase),unit((p(32) - .10) * 8)),wrapped);
+    let cloudLayer = select(1.,unit((altitude - cloudBase) * 24),open && sky);
     let excess = vapour - saturation;
-    let condensed = max(0, excess) * p(10);
+    let condensed = max(0, excess) * p(10) * cloudLayer;
     vapour -= condensed;
     cloud += condensed * (1 - cold);
     ice += condensed * cold;
@@ -238,11 +240,14 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     let melt = ice * (1 - cold) * .035;
     cloud += melt - freeze;
     ice += freeze - melt;
-    let cloudBase = .095 + .18 * (1 - p(15)) * (1 - p(20) * .5);
-    let warmAir = select(0, unit((cloudBase - altitude) * 17), sky);
+    let legacyBase = .095 + .18 * (1 - p(15)) * (1 - p(20) * .5);
+    let warmAir = select(0, unit((legacyBase - altitude) * 17), sky);
     let drying = max(0, -excess) * p(11) + warmAir * (cloud + ice) * .42;
-    let lostCloud = min(cloud, drying);
-    let lostIce = min(ice, (drying - lostCloud) * .55);
+    let retainedCloud = cloud * cloudLayer;
+    let retainedIce = ice * cloudLayer;
+    let dryCloud = min(retainedCloud, drying);
+    let lostCloud = cloud - retainedCloud + dryCloud;
+    let lostIce = ice - retainedIce + min(retainedIce, (drying - dryCloud) * .55);
     cloud -= lostCloud;
     ice -= lostIce;
     vapour += lostCloud + lostIce;

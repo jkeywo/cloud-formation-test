@@ -206,18 +206,24 @@ async function checkWrapped(page, parity) {
       await page.waitForFunction(name => cloudFormationTest.settings().activeBackend === name, mode);
       await page.locator('#restart').click();
       await page.evaluate(() => {
-        for (let tick = 0; tick < 60; tick++) document.querySelector('#step').click();
+        const step = document.querySelector('#step');
+        for (let tick = 0; tick < 120; tick++) step.click();
       });
-      await page.waitForFunction(() => cloudFormationTest.settings().tick === 60);
+      await page.waitForFunction(() => cloudFormationTest.settings().tick === 120);
       const maxError = await page.evaluate(async currentMode => {
-        const { fields } = await cloudFormationTest.snapshot({ full: true });
+        const { dimensions: [w, h, d], fields } = await cloudFormationTest.snapshot({ full: true });
+        for (let z = 0; z < d; z++) for (let y = h - 4; y < h; y++) for (let x = 0; x < w; x++) {
+          const i = ((z * h + y) * w + x) * 8;
+          if (fields[i + 1] > 0 || fields[i + 2] > 0) return Infinity;
+        }
         if (currentMode === 'cpu') { window.wrappedCpu = fields; return 0; }
         let error = 0;
         for (let i = 0; i < fields.length; i++) error = Math.max(error, Math.abs(fields[i] - window.wrappedCpu[i]));
         delete window.wrappedCpu;
         return error;
       }, mode);
-      assert.ok(maxError < .001, `Wrapped CPU/GPU parity at tick 60, got ${maxError}`);
+      assert.ok(Number.isFinite(maxError), `Wrapped Cumulus should keep the surface clear on ${mode}`);
+      assert.ok(maxError < .001, `Wrapped CPU/GPU parity at tick 120, got ${maxError}`);
     }
     await page.locator('#backend').selectOption('cpu');
   }

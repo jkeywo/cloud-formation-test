@@ -222,6 +222,11 @@ assert.ok(coarseCirrus.ice > 20, 'The thin cirrus inlet still resolves at the lo
 
 for (const seed of [1, 7]) {
   simulate(sharedGrid, true, seed, 'stratus', 600, {}, undefined, (tick, state) => {
+    if (tick === 180) {
+      const { profile } = cloudShape(state, sharedGrid);
+      const base = profile.findIndex(count => count > 0);
+      assert.ok(base >= 8 && base <= 12, `Developing wrapped Stratus should already be aloft at seed ${seed}`);
+    }
     if (tick !== 360 && tick !== 600) return;
     const shape = cloudShape(state, sharedGrid);
     const sheet = shape.components.find(component => component.size >= shape.total * .95);
@@ -231,7 +236,25 @@ for (const seed of [1, 7]) {
   }, true);
 }
 
-const wrappedCumulus = simulate(sharedGrid, true, 1, 'cumulus', 360, {}, undefined, undefined, true);
+let firstCumulusTop = -1;
+const wrappedCumulus = simulate(sharedGrid, true, 1, 'cumulus', 360, {}, undefined, (tick, state) => {
+  if (tick % 12 !== 0) return;
+  const profile = new Uint32Array(sharedGrid[1]);
+  for (let cell = 0; cell < state.length / 8; cell++) {
+    const altitude = sharedGrid[1] - 1 - Math.floor(cell / sharedGrid[0]) % sharedGrid[1];
+    const offset = cell * 8;
+    if (state[offset + 1] + state[offset + 2] >= .015) profile[altitude]++;
+  }
+  const base = profile.findIndex(count => count > 0);
+  assert.ok(base < 0 || base >= 6, `Wrapped Cumulus should keep the surface clear at tick ${tick}`);
+  const top = profile.findLastIndex(count => count > 0);
+  if (firstCumulusTop < 0 && base >= 0) {
+    firstCumulusTop = top;
+    assert.ok(top - base <= 3 && tick <= 120, 'The first visible Cumulus forms as a shallow, elevated patch');
+  }
+  if (tick === 360) assert.ok(firstCumulusTop >= 6 && top > firstCumulusTop + 4,
+    'Cumulus develops higher in the atmosphere after first appearing aloft');
+}, true);
 let interiorCloud = 0;
 const quadrants = new Set();
 for (let cell = 0; cell < wrappedCumulus.length / 8; cell++) {
