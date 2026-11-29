@@ -18,7 +18,7 @@ function loadSettings() {
   try { raw = JSON.parse(localStorage.getItem(key)); } catch {}
   return {
     view: displayViews.includes(raw?.volumeView) ? raw.volumeView : 'orbit',
-    backend: raw?.backend === 'gpu' ? 'gpu' : 'cpu',
+    preferredBackend: raw?.preferredBackend === 'cpu' ? 'cpu' : 'gpu',
     volumeSize: volumeHeights.has(raw?.volumeSize) ? raw.volumeSize : 64,
     seed: validSeed(raw?.seed) ? raw.seed : 1,
     field: raw?.field === 'vapour' ? 'vapour' : 'cloud',
@@ -42,8 +42,7 @@ function save() {
 const worlds = {};
 const canvas = { cpu: element('cpu'), gpu: element('gpu') };
 let wasm, renderCpu, gpu;
-let backend = 'cpu';
-let selection = 0;
+let backend = settings.preferredBackend;
 let ready = false;
 let paused = false;
 let pendingSteps = 0;
@@ -111,7 +110,7 @@ function sync() {
   for (const button of element('slots').children) {
     button.setAttribute('aria-pressed', Number(button.dataset.slot) === settings.slot);
   }
-  element('backend').value = settings.backend;
+  element('backend').value = backend;
   element('size').value = settings.volumeSize;
   element('seed').value = settings.seed;
   element('field').value = settings.field;
@@ -128,42 +127,44 @@ function sync() {
   element('load-scenario').disabled = !ready;
 }
 
-async function selectBackend(mode, persist = true) {
-  const request = ++selection;
-  settings.backend = mode;
-  if (persist) save();
+async function selectBackend(mode, fallbackReason) {
+  const control = element('backend');
+  const status = element('status');
+  control.disabled = true;
+  ready = false;
   sync();
-  element('status').textContent = '';
-  if (mode === 'gpu' && !gpu) {
-    element('status').textContent = 'Starting WebGPU…';
-    try {
+  control.value = mode;
+  status.textContent = mode === 'gpu' ? 'Starting WebGPU…' : 'Starting CPU…';
+  try {
+    if (mode === 'gpu' && !gpu) {
       const { createGpu } = await import('./gpu.js');
       const created = await createGpu(canvas.gpu, () => {
         if (gpu !== created) return;
         gpu = undefined;
         delete worlds.gpu;
-        if (settings.backend === 'gpu') fallback('The WebGPU device was lost.');
+        if (ready && backend === 'gpu') selectBackend('cpu', 'The WebGPU device was lost.');
       });
-      // Do not start a second device on the same canvas while a request is pending.
       gpu = created;
-    } catch (error) {
-      if (request === selection) fallback(error.message);
-      return;
-    } finally {
-      element('backend').disabled = false;
+    } else if (mode === 'cpu' && !renderCpu) {
+      wasm = await loadCpu();
+      renderCpu = cpuRenderer(canvas.cpu);
     }
+    backend = mode;
+    ready = true;
+    pendingSteps = 0;
+    debt = 0;
+    lastTime = undefined;
+    status.textContent = fallbackReason ? `${fallbackReason} Using CPU.` : '';
+  } catch (error) {
+    if (mode === 'gpu') return selectBackend('cpu', error.message);
+    if (gpu) {
+      backend = 'gpu';
+      ready = true;
+    }
+    status.textContent = fallbackReason ? `${fallbackReason} CPU startup failed. ${error.message}` : error.message;
   }
-  if (request !== selection) return;
-  backend = mode;
-  pendingSteps = 0;
-  debt = 0;
-  element('status').textContent = '';
+  control.disabled = false;
   sync();
-}
-
-function fallback(message) {
-  selectBackend('cpu');
-  element('status').textContent = `${message} Using CPU.`;
 }
 
 function updateParameter(name, value) {
@@ -217,8 +218,9 @@ sectionDepth.oninput = syncView;
 element('inspect-slice').onclick = () => element('section').click();
 element('reset-camera').onclick = () => camera.reset();
 element('backend').onchange = event => {
-  if (event.target.value === 'gpu' && !gpu) event.target.disabled = true;
-  selectBackend(event.target.value);
+  settings.preferredBackend = event.target.value;
+  save();
+  selectBackend(settings.preferredBackend);
 };
 element('size').replaceChildren(...Array.from(volumeHeights, ([size, height]) =>
   new Option(volumeLabel(size, height), size)));
@@ -280,7 +282,7 @@ document.addEventListener('visibilitychange', () => {
 
 function animate(time) {
   requestAnimationFrame(animate);
-  if (document.hidden) return;
+  if (!ready || document.hidden) return;
   const elapsed = lastTime === undefined ? 0 : time - lastTime;
   lastTime = time;
   if (!paused) debt = Math.min(stepTime * 4, debt + elapsed);
@@ -368,7 +370,7 @@ function mean(values) {
 window.cloudFormationTest = {
   settings() {
     const current = worlds[backend];
-    return structuredClone({ ...settings, activeBackend: backend, paused, tick: current?.tick ?? 0,
+    return structuredClone({ ...settings, backend, activeBackend: backend, paused, tick: current?.tick ?? 0,
       forcingPhase: (current?.forcingCycles ?? 0) % 1, parameters: preset() });
   },
   setParameter(name, value) {
@@ -420,20 +422,5 @@ for (const label of document.querySelectorAll('[data-setting-info]')) {
   addSettingInfo(label, label.htmlFor, label.dataset.settingInfo || undefined);
 }
 buildControls();
-sync();
-try {
-  wasm = await loadCpu();
-  renderCpu = cpuRenderer(canvas.cpu);
-  ready = true;
-  if (settings.backend === 'gpu') {
-    element('backend').disabled = true;
-    selectBackend('gpu', false);
-  }
-  sync();
-  draw(0);
-  requestAnimationFrame(animate);
-} catch (error) {
-  element('status').textContent = error.message;
-  ready = false;
-  sync();
-}
+await selectBackend(settings.preferredBackend);
+requestAnimationFrame(animate);

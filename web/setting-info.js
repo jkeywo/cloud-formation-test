@@ -129,7 +129,7 @@ const details = {
   ],
   backend: [
     'A compute backend is a software choice. Numerical models can perform their calculations on a CPU or on a GPU.',
-    'The lab uses WebAssembly for the CPU backend and WebGPU for the GPU backend. Both calculate the wrapped atmosphere.',
+    'The lab starts on WebGPU when available and falls back to CPU with WebAssembly. You can choose either backend here.',
     ['W3C · WebGPU Specification', 'https://www.w3.org/TR/webgpu/'],
   ],
   size: [

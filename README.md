@@ -15,6 +15,7 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 
 ## Controls
 
+- The lab starts on **GPU · WebGPU** by default and falls back to **CPU · Wasm** if WebGPU is unavailable. A backend you select is remembered across visits.
 - The **3D** view opens by default. Drag with one finger or a mouse to orbit the atmosphere. Use the mouse wheel to zoom, or focus the canvas and use the arrow keys to orbit. **Reset camera** restores the opening angle.
 - Air and clouds cross each horizontal seam into the opposite side of the world. The ground supplies heat and evaporation, and falling rain drains out at the ground.
 - **Satellite** projects the atmosphere from above. **Cross-section** shows a vertical slice at the selected depth. All three views share the same atmosphere. Each compute backend resumes its previous atmosphere when selected.

@@ -30,8 +30,7 @@ const server = createServer(async (request, response) => {
 
 async function open(page, url) {
   await page.goto(url);
-  await page.waitForFunction(() => !document.querySelector('#pause').disabled ||
-    document.querySelector('#status').textContent, undefined, { timeout: 5000 });
+  await page.locator('#backend:enabled').waitFor();
   assert.equal(await page.locator('#pause').isEnabled(), true, await page.locator('#status').textContent());
   await page.locator('#pause').click();
 }
@@ -251,7 +250,7 @@ async function checkLegacySettings(page, url) {
   await page.addInitScript(() => {
     const key = 'cloud-formation-test.settings.v1';
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
-      view: 'satellite', volumeView: 'section', worldMode: 'edges', size: 1024, volumeSize: 32,
+      view: 'satellite', volumeView: 'section', worldMode: 'edges', size: 1024, volumeSize: 32, backend: 'cpu',
       seed: 17, field: 'vapour',
       slots: [
         { section: { lift: 2.23 }, wrapped: {
@@ -262,6 +261,7 @@ async function checkLegacySettings(page, url) {
     }));
   });
   await open(page, url + '?volume=0');
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().preferredBackend), 'gpu');
   assert.equal(await page.locator('#world-mode, #brush-tool, #pin-tool, #cloudBase').count(), 0);
   assert.equal(await page.locator('#section').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('#lift').inputValue(), '1.73');
@@ -306,9 +306,9 @@ async function cpu(page, browser, url) {
   const scalar = fallback.waitForResponse(response => response.url().endsWith('/cloud-scalar.wasm'));
   await open(fallback, url);
   assert.ok((await scalar).ok());
-  await fallback.locator('#backend').selectOption('gpu');
   await fallback.getByRole('status').filter({ hasText: 'Using CPU' }).waitFor();
   assert.equal(await fallback.locator('#backend').inputValue(), 'cpu');
+  assert.equal(await fallback.evaluate(() => cloudFormationTest.settings().preferredBackend), 'gpu');
   await advance(fallback, 1);
   await fallback.close();
 }
@@ -373,6 +373,10 @@ async function main() {
   try {
     const mobile = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
     const page = await browser.newPage(volumeTouch ? mobile : { viewport: { width: 1320, height: 880 } });
+    if (!gpuTest) await page.addInitScript(() => {
+      const key = 'cloud-formation-test.settings.v1';
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ preferredBackend: 'cpu' }));
+    });
     if (gpuTest) await page.addInitScript(() => {
       if (!navigator.gpu) return;
       const requestDevice = GPUAdapter.prototype.requestDevice;
@@ -395,7 +399,18 @@ async function main() {
     page.on('request', request => { if (request.url().includes('/assets/')) assets.push(request.url()); });
 
     await open(page, url);
-    if (volumeTest && gpuTest) await selectBackend(page, 'gpu');
+    if (gpuTest) {
+      assert.equal(await page.evaluate(() => cloudFormationTest.settings().activeBackend), 'gpu',
+        'A fresh session starts on WebGPU');
+      assert.equal(await page.locator('#backend').inputValue(), 'gpu');
+      assert.ok(!assets.some(asset => asset.endsWith('.wasm')), 'GPU startup does not load CPU Wasm');
+      if (!volumeTest) {
+        await selectBackend(page, 'cpu');
+        await open(page, url);
+        assert.equal(await page.evaluate(() => cloudFormationTest.settings().activeBackend), 'cpu',
+          'An explicit CPU choice survives a reload');
+      }
+    }
     if (volumeTouch) {
       await rotateVolume(page);
       await checkViews(page, '#cpu');

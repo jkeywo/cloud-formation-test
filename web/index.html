@@ -21,8 +21,8 @@
       </div>
     </header>
     <div id="viewport">
-      <canvas id="cpu" aria-label="Cloud simulation" tabindex="0"></canvas>
-      <canvas id="gpu" aria-label="Cloud simulation" tabindex="0" hidden></canvas>
+      <canvas id="cpu" aria-label="Cloud simulation" tabindex="0" hidden></canvas>
+      <canvas id="gpu" aria-label="Cloud simulation" tabindex="0"></canvas>
       <div class="viewport-top">
         <span id="view-label">3D ATMOSPHERE</span>
         <div class="field-controls">
@@ -51,7 +51,7 @@
     <div class="setup">
       <div class="setting-row">
         <div class="setting-title"><label for="backend" data-setting-info>Backend</label></div>
-        <select id="backend"><option value="cpu">CPU · Wasm</option><option value="gpu">GPU · WebGPU</option></select>
+        <select id="backend" disabled><option value="gpu">GPU · WebGPU</option><option value="cpu">CPU · Wasm</option></select>
       </div>
       <div class="setting-row">
         <div class="setting-title"><label for="size" data-setting-info>Resolution</label></div>
