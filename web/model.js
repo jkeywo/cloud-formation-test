@@ -93,8 +93,8 @@ export function initialWorld(size, view, seed) {
 export const scenarios = {
   cumulus: { title: 'Cumulus', moisture: .025, lift: 2.25, cap: .56, stability: .14,
     gradient: .75, rain: .04, freezing: .94, windSpeed: .19, shear: .11, mixing: .025, sourceCycle: 7, drying: .010 },
-  stratus: { title: 'Stratus', moisture: .013, lift: .23, cap: .25, stability: .94,
-    gradient: .70, rain: .02, freezing: .9, shear: .05, upperMoisture: .025, moistureHeight: .24,
+  stratus: { title: 'Stratus', moisture: 0, lift: .19, cap: .34, stability: .94, temperature: .05,
+    gradient: .70, rain: .02, freezing: .9, shear: .05, upperMoisture: .025, moistureHeight: .31,
     moistureDepth: .045, sourceCycle: 18, drying: .004 },
   stratocumulus: { title: 'Stratocumulus', moisture: .014, lift: .62, cap: .31, stability: .68,
     gradient: .72, rain: .04, freezing: .9, windSpeed: .16, shear: .09, upperMoisture: .026, moistureHeight: .28,
@@ -114,8 +114,8 @@ export function scenarioParameters(name, volume, wrapped = false) {
     const waterCycle = {
       cumulus: { moisture: .0055, lift: 2.45, cap: .52, stability: .24, thermalVariation: 1,
         thermalScale: 8, temperature: -.05, convectionFeedback: .35, rain: .35, sourceCycle: 9, opacity: 3.1 },
-      stratus: { moisture: .010, lift: .70, cap: .24, stability: .66, thermalVariation: 0,
-        inversionCooling: .22, temperature: -.14, convectionFeedback: .15, rain: .20, sourceCycle: 18, opacity: 2.3 },
+      stratus: { moisture: .011, lift: .83, cap: .36, stability: .56, thermalVariation: .08,
+        inversionCooling: .23, temperature: -.03, convectionFeedback: .15, rain: .20, sourceCycle: 18, opacity: 2.3 },
       stratocumulus: { moisture: .0075, lift: 1.54, cap: .32, stability: .48, thermalVariation: .77,
         thermalScale: 7, inversionCooling: .10, temperature: -.1, convectionFeedback: .35, rain: .18, opacity: 2.7 },
       storm: { moisture: .017, lift: 3, cap: .86, stability: .15, thermalVariation: .95,
@@ -129,8 +129,8 @@ export function scenarioParameters(name, volume, wrapped = false) {
     cumulus: { moisture: .0225, upperMoisture: .005, moistureHeight: .15, moistureDepth: .08, drying: .002,
       lift: 2.8, thermalVariation: 1, sourceCycle: 7, windSpeed: 1.05, shear: .04,
       cap: .56, temperature: -.05, opacity: 3.5, moistureFalloff: 1.30, convectionFeedback: 1, evaporation: .20 },
-    stratus: { moisture: .009, lift: .10, stability: .97, cap: .27, windDirection: 0, windSpeed: .96,
-      shear: .03, upperMoisture: .031, moistureHeight: .24, moistureDepth: .055, inletVariation: .10, inletRipple: .02,
+    stratus: { moisture: .009, lift: .10, stability: .97, cap: .37, windDirection: 0, windSpeed: .96,
+      shear: .03, upperMoisture: .031, moistureHeight: .34, moistureDepth: .055, inletVariation: .10, inletRipple: .02,
       drying: .002, opacity: 2.65, rain: 0 },
     stratocumulus: { moisture: .025, lift: 2.8, cap: .42, stability: .18, thermalVariation: 1,
       thermalScale: 9, convectionFeedback: 1, windDirection: 0, windSpeed: 1.05, shear: .08,
@@ -218,5 +218,5 @@ export function weatherTick(p, tick, dimensions, sky, stamps, seed = 1, wrapped 
     p.rain ?? 0, p.upperMoisture ?? 0, p.moistureHeight ?? .65, p.drying,
     p.thermalVariation ?? 0, (seed ^ (seed >>> 24)) & 0xffffff, p.moistureFalloff ?? .6, p.convectionFeedback ?? 0,
     p.inletVariation ?? 0, p.inletWidth ?? 1, p.inletRipple ?? 0, p.thermalScale ?? 9,
-    p.inversionCooling ?? 0, Number(wrapped), 0, 0);
+    p.inversionCooling ?? 0, Number(wrapped), tick / (180 * p.sourceCycle), 0);
 }

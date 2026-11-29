@@ -4,7 +4,7 @@ struct Display {
     slice: u32,
     vapour: u32,
     opacity: f32,
-    padding: u32,
+    time: f32,
 }
 @group(0) @binding(0) var<storage, read> field: array<Cell>;
 @group(0) @binding(1) var<storage, read_write> image: array<vec4f>;

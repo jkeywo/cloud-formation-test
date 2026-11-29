@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -125,4 +126,24 @@ int main() {
     weather_tick();
     check(std::abs(cell(3, height - 1, 1)[3] - .35f) < 1e-6f && cell(3, 0, 1)[3] == 0,
           "Rain drains into the ground without wrapping vertically");
+
+    auto surfaceHeat = [](float noiseTime) {
+        auto* params = reset(depth, true);
+        params[7] = .43f;
+        params[12] = 2.5f;
+        params[24] = 1.f;
+        params[25] = 17.f;
+        params[33] = 1.f;
+        params[34] = noiseTime;
+        weather_tick();
+        std::array<float, width * depth> heat{};
+        for (int z = 0; z < depth; ++z) for (int x = 0; x < width; ++x)
+            heat[z * width + x] = cell(x, height - 1, z)[4];
+        return heat;
+    };
+    const auto early = surfaceHeat(0), late = surfaceHeat(1);
+    check(early != late && late == surfaceHeat(1), "The same solar phase heats a different seeded pattern over time");
+    const auto before = surfaceHeat(.999f), after = surfaceHeat(1.001f);
+    for (unsigned i = 0; i < before.size(); ++i)
+        check(std::abs(before[i] - after[i]) < 1e-5f, "Heating noise is continuous across time slices");
 }

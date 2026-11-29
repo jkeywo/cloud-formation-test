@@ -27,6 +27,16 @@ fn groundNoise(x: f32, z: f32, seed: u32, period: u32) -> f32 {
     return mix(mix(periodicHash(i,j,seed,period),periodicHash(i+1,j,seed,period),a),
         mix(periodicHash(i,j+1,seed,period),periodicHash(i+1,j+1,seed,period),a),b);
 }
+fn evolvingNoise(x: f32, z: f32, seed: u32, period: u32, time: f32, variation: f32) -> f32 {
+    let slice = u32(time);
+    let eased = smoothstep(0.,1.,fract(time));
+    let base = groundNoise(x,z,seed,period);
+    if (time == 0) { return base; }
+    var current = base;
+    if (slice > 0) { current = groundNoise(x,z,seed ^ (slice * 0x9e3779b9u),period); }
+    let next = groundNoise(x,z,seed ^ ((slice + 1u) * 0x9e3779b9u),period);
+    return mix(base,mix(current,next,eased),variation);
+}
 fn horizontalFlux(before: f32, after: f32) -> f32 { return (before + after - 1) * .10; }
 fn flux(speed: vec4f, upstream: vec4f, downstream: vec4f) -> vec4f {
     return speed * select(downstream,upstream,speed >= vec4f(0));
@@ -126,9 +136,9 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
         var wet = 1.;
         if (p(28) > 0 || p(30) > 0) {
             let seed = u32(p(25));
-            let variation = groundNoise(along * 7, 1 + altitude * 4 + supply * .55, seed ^ 4321u, 0);
+            let variation = evolvingNoise(along * 7, 1 + altitude * 4 + supply * .55, seed ^ 4321u, 0,p(34),.35);
             wet += p(28) * (unit((variation - .30) * 2.6) - 1);
-            centreHeight += p(30) * (groundNoise(along * 5, 2 + supply * .35, seed ^ 1409u, 0) - .5);
+            centreHeight += p(30) * (evolvingNoise(along * 5, 2 + supply * .35, seed ^ 1409u,0,p(34),.35) - .5);
         }
         if (p(29) < 1) {
             let offset = (along - .5) / (p(29) * .5);
@@ -162,8 +172,8 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
             let seed = u32(p(25));
             var heatInput = supply * select(.45 + .55 * abs(2 * u - 1) * abs(2 * v - 1),.68,wrapped);
             if (p(24) > 0) {
-                let warmPatch = groundNoise(u * p(31),v * p(31),seed,select(0u,u32(p(31)),wrapped));
-                let phase = p(7) + groundNoise(u * 6,v * 6,seed ^ 7369u,select(0u,6u,wrapped));
+                let warmPatch = evolvingNoise(u * p(31),v * p(31),seed,select(0u,u32(p(31)),wrapped),p(34),.28);
+                let phase = p(7) + evolvingNoise(u * 6,v * 6,seed ^ 7369u,select(0u,6u,wrapped),p(34),.22);
                 let thermalPulse = unit(1 - abs(fract(phase) - .5) * 2);
                 let hot = unit((warmPatch - .50) * 2.85);
                 let inland = select(unit(min(min(u,1 - u),min(v,1 - v)) * 9),1,wrapped);
@@ -171,7 +181,7 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
             }
             localLift += (1 - localLift) * p(12) * .035 * heatInput;
             if (wrapped) {
-                let wetness = .4 + .6 * groundNoise(u * 5,v * 5,seed ^ 19237u,5);
+                let wetness = .4 + .6 * evolvingNoise(u * 5,v * 5,seed ^ 19237u,5,p(34),.15);
                 vapour += max(0,1 - vapour) * p(8) * wetness * (.35 + heatInput * 1.1);
             }
         }

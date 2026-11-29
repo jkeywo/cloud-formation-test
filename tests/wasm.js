@@ -58,7 +58,8 @@ const results = Object.fromEntries(Object.keys(scenarios).map(scenario => {
   return [scenario, metrics(state, dimensions)];
 }));
 if (process.env.WEATHER_METRICS) console.log(results);
-assert.ok(results.stratus.sheet >= 110 && results.stratus.highest < .42, 'Stratus forms a low sheet');
+assert.ok(results.stratus.sheet >= 110 && results.stratus.lowest > .19 && results.stratus.highest < .44,
+  'Stratus forms an elevated sheet above a clear surface layer');
 assert.ok(results.stratocumulus.sheet < results.stratus.sheet * .87 && results.stratocumulus.low > 30,
   'Stratocumulus forms a broken deck');
 assert.ok(results.cumulus.sheet < 100 && results.cumulus.highest > .35 && results.cumulus.lowest > .14 &&
@@ -195,8 +196,8 @@ for (const seed of [1, 7]) {
   const shape = name => cloudShape(simulate(sharedGrid, true, seed, name, 600), sharedGrid);
   const stratus = shape('stratus');
   const sheet = stratus.components.find(component => component.size > stratus.total * .9);
-  assert.ok(sheet && sheet.top <= 10 && sheet.top - sheet.base <= 3 &&
-    Math.max(...stratus.profile) > 1900, `Seed ${seed} should form a broad, continuous low stratus sheet`);
+  assert.ok(sheet && sheet.base >= 9 && sheet.top <= 14 && sheet.top - sheet.base <= 4 &&
+    Math.max(...stratus.profile) > 1900, `Seed ${seed} should form a broad, raised stratus sheet`);
 
   const stratocumulus = shape('stratocumulus');
   const lowCells = stratocumulus.components.filter(c => c.size >= 70 && c.top <= 14 && c.width >= 8);
@@ -218,6 +219,17 @@ for (const seed of [1, 7]) {
 }
 const coarseCirrus = cloudShape(simulate([32, 16, 32], true, 1, 'cirrus', 360), [32, 16, 32]);
 assert.ok(coarseCirrus.ice > 20, 'The thin cirrus inlet still resolves at the lowest grid resolution');
+
+for (const seed of [1, 7]) {
+  simulate(sharedGrid, true, seed, 'stratus', 600, {}, undefined, (tick, state) => {
+    if (tick !== 360 && tick !== 600) return;
+    const shape = cloudShape(state, sharedGrid);
+    const sheet = shape.components.find(component => component.size >= shape.total * .95);
+    assert.ok(sheet && sheet.base >= 10 && sheet.top <= 15 && sheet.top - sheet.base <= 4 &&
+      shape.profile.slice(0, 10).every(count => count === 0) && Math.max(...shape.profile) > 3400,
+      `Wrapped Stratus needs a raised, continuous deck with clear air below it at seed ${seed}, tick ${tick}`);
+  }, true);
+}
 
 const wrappedCumulus = simulate(sharedGrid, true, 1, 'cumulus', 360, {}, undefined, undefined, true);
 let interiorCloud = 0;

@@ -32,6 +32,17 @@ float ground_noise(float x, float z, unsigned seed, unsigned period = 0) {
     };
     return mix(mix(sample(i,j), sample(i+1,j),a), mix(sample(i,j+1), sample(i+1,j+1),a),b);
 }
+float evolving_noise(float x, float z, unsigned seed, unsigned period, float time, float variation) {
+    const auto slice = unsigned(time);
+    const float phase = time - slice;
+    const float eased = phase * phase * (3 - 2 * phase);
+    const auto key = [=](unsigned index) { return seed ^ (index * 0x9e3779b9u); };
+    const float base = ground_noise(x,z,seed,period);
+    if (time == 0) return base;
+    const float current = slice == 0 ? base : ground_noise(x,z,key(slice),period);
+    const float next = ground_noise(x,z,key(slice + 1),period);
+    return mix(base, mix(current,next,eased), variation);
+}
 float flux(float speed, float upstream, float downstream) { return speed * (speed >= 0 ? upstream : downstream); }
 }
 
@@ -139,9 +150,9 @@ void weather_tick() {
                 float centreHeight = p[22], wet = 1;
                 if (p[28] > 0 || p[30] > 0) {
                     const auto seed = unsigned(p[25]);
-                    const float variation = ground_noise(along * 7, 1 + altitude * 4 + supply * .55f, seed ^ 4321u);
+                    const float variation = evolving_noise(along * 7, 1 + altitude * 4 + supply * .55f, seed ^ 4321u, 0, p[34], .35f);
                     wet += p[28] * (clamp((variation - .30f) * 2.6f) - 1);
-                    centreHeight += p[30] * (ground_noise(along * 5, 2 + supply * .35f, seed ^ 1409u) - .5f);
+                    centreHeight += p[30] * (evolving_noise(along * 5, 2 + supply * .35f, seed ^ 1409u, 0, p[34], .35f) - .5f);
                 }
                 if (p[29] < 1) {
                     const float offset = (along - .5f) / (p[29] * .5f);
@@ -165,8 +176,8 @@ void weather_tick() {
                 const float u = float(x) / (wrapped ? w : w - 1), v = float(z) / (wrapped ? d : d - 1);
                 const auto seed = unsigned(p[25]);
                 if (p[24] > 0) {
-                    const float patch = ground_noise(u * p[31], v * p[31], seed, wrapped ? unsigned(p[31]) : 0);
-                    const float phase = p[7] + ground_noise(u * 6, v * 6, seed ^ 7369u, wrapped ? 6 : 0);
+                    const float patch = evolving_noise(u * p[31], v * p[31], seed, wrapped ? unsigned(p[31]) : 0, p[34], .28f);
+                    const float phase = p[7] + evolving_noise(u * 6, v * 6, seed ^ 7369u, wrapped ? 6 : 0, p[34], .22f);
                     const float thermalPulse = clamp(1 - abs(phase - int(phase) - .5f) * 2);
                     const float hot = clamp((patch - .50f) * 2.85f);
                     const float inland = wrapped ? 1 : clamp(min(min(u, 1 - u), min(v, 1 - v)) * 9);
@@ -174,7 +185,7 @@ void weather_tick() {
                 }
                 localLift += (1 - localLift) * p[12] * .035f * heatInput;
                 if (wrapped) {
-                    const float wetness = .4f + .6f * ground_noise(u * 5, v * 5, seed ^ 19237u, 5);
+                    const float wetness = .4f + .6f * evolving_noise(u * 5, v * 5, seed ^ 19237u, 5, p[34], .15f);
                     vapour += max(0, 1 - vapour) * p[8] * wetness * (.35f + heatInput * 1.1f);
                 }
             }

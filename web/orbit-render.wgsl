@@ -57,7 +57,7 @@ fn cloudDetail(position: vec3f) -> f32 {
             var density = select(water.y + water.z, max(0,water.x - .24) * .45, vapour);
             if (!vapour) {
                 if (density > .012) {
-                    let grain = cloudDetail(tex * vec3f(42,22,42));
+                    let grain = cloudDetail(tex * vec3f(42,22,42) + camera.flags.z * vec3f(.29,.11,.18));
                     let edge = 1 - smoothstep(.045,.19,density);
                     let shaped = max(0,density - .010 - edge * .038 * grain);
                     density = pow(shaped,.78) * 1.75;

@@ -17,6 +17,7 @@ uniform ivec2 grid;
 uniform float opacity;
 uniform bool vapour;
 uniform bool section;
+uniform float time;
 vec4 cell(ivec2 p) {
   ivec2 mask = grid - 1;
   return texelFetch(water, ivec2(p.x & mask.x, section ? clamp(p.y, 0, mask.y) : p.y & mask.y), 0);
@@ -47,7 +48,8 @@ void main() {
   sky = mix(sky,vec3(.22,.36,.46),clamp(state.w * 3.,0.,.65));
   float density = (state.y + state.z) * opacity;
   vec4 sunward = sampleField(pos - vec2(.8,1.25));
-  float textureDetail = cloudTexture(pos * 1.4) + cloudTexture(pos * .6 + 31.7) - 1.;
+  float textureDetail = cloudTexture(pos * 1.4 + time * vec2(.29,.11))
+      + cloudTexture(pos * .6 + 31.7 + time * vec2(.12,.07)) - 1.;
   float lighting = clamp(.70 + 1.8 * (state.y + state.z - sunward.y - sunward.z) + .035 * textureDetail, .25, 1.);
   float alpha = vapour ? smoothstep(.02,.85,state.x) : 1. - exp(-2.1 * density * (1. + .12 * textureDetail));
   vec3 iceTint = mix(vec3(1.,.98,.95),vec3(.86,.92,1.),clamp(state.z * 5.,0.,1.));
@@ -88,7 +90,7 @@ export function cpuRenderer(canvas) {
   const orbitProgram = link(orbitFragment);
   gl.deleteShader(vs);
   const pose = gl.getUniformLocation(orbitProgram, 'pose[0]');
-  const uniforms = Object.fromEntries(['grid', 'opacity', 'vapour', 'section'].map(key =>
+  const uniforms = Object.fromEntries(['grid', 'opacity', 'vapour', 'section', 'time'].map(key =>
     [key, gl.getUniformLocation(program, key)]));
   const texture = gl.createTexture();
   const volume = gl.createTexture();
@@ -129,7 +131,7 @@ export function cpuRenderer(canvas) {
       gl.uniform4fv(pose, camera);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
-    plane(state, columns, rows, opacity, vapour, section) {
+    plane(state, columns, rows, opacity, vapour, section, time) {
     gl.useProgram(program);
     if (width !== columns || height !== rows) {
       width = columns;
@@ -142,6 +144,7 @@ export function cpuRenderer(canvas) {
     gl.uniform1f(uniforms.opacity, opacity);
     gl.uniform1i(uniforms.vapour, vapour);
     gl.uniform1i(uniforms.section, section);
+    gl.uniform1f(uniforms.time, time);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
   };

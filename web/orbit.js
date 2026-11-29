@@ -52,7 +52,7 @@ export function orbitCamera(canvases, enabled, invalidate) {
       zoom = 1;
       invalidate();
     },
-    parameters(width, height, opacity, vapour, columns) {
+    parameters(width, height, opacity, vapour, columns, time) {
       const s = Math.sin(yaw), c = Math.cos(yaw);
       const y = Math.sin(pitch), r = Math.cos(pitch);
       const scale = 1.52 / zoom;
@@ -61,7 +61,7 @@ export function orbitCamera(canvases, enabled, invalidate) {
         r * s, y, r * c, opacity,
         c, 0, -s, scale * Math.max(1, aspect),
         -s * y, r, -c * y, scale * Math.max(1, 1 / aspect),
-        Number(vapour), 16 + columns * .3125, 0, 0,
+        Number(vapour), 16 + columns * .3125, time, 0,
       );
     },
   };
@@ -120,7 +120,7 @@ void main() {
       bool vapour = pose[3].x > .5;
       float density = vapour ? max(0.,water.x - .24) * .45 : water.y + water.z;
       if (!vapour && density > .012) {
-        float grain = cloudDetail(tex * vec3(42.,22.,42.));
+        float grain = cloudDetail(tex * vec3(42.,22.,42.) + pose[3].z * vec3(.29,.11,.18));
         float edge = 1. - smoothstep(.045,.19,density);
         float shaped = max(0.,density - .010 - edge * .038 * grain);
         density = pow(shaped,.78) * 1.75;

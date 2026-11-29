@@ -31,12 +31,14 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 | Scenario | Try adjusting |
 | --- | --- |
 | Cumulus | The 3D preset brings moist air in low. Seeded surface heating creates thermals that peak at different times. Adjust **Ground heating variation** to compare local thermals with broad heating. **Moist convection feedback** controls cooling in rising air and the heat exchange from condensation and evaporation. |
-| Stratus | A broad moist inflow and stable low layer form a continuous sheet. Change the moist layer height to move the deck. |
+| Stratus | A stable inversion forms a continuous deck with a clear air gap above the surface. Adjust the cap to change the deck height. In Edge inflow, the moist layer height also affects where it forms. |
 | Stratocumulus | A shallow cap limits seeded thermals to low cells. Adjust cooling near the cap and ground heating variation to change the gaps. |
 | Cumulonimbus | A narrow moist inflow feeds a deep tower. Upper wind spreads the ice canopy and rain falls beneath. |
 | Cirrus | Patchy high-level inflow creates thin ice streaks. Change the inflow layer thickness and shear to vary their shape. |
 
 The 3D automaton updates pressure from local convergence and accelerates air down pressure gradients. In **Wrapped**, water moves by shared fluxes between cells. Condensation, evaporation in the air, freezing, and melting transfer water between fields. **Ground evaporation** adds vapour at the bottom layer. Rain can evaporate on the way down, and whatever reaches the ground leaves the atmospheric budget. The ground uses a prescribed wetness pattern and has no simulated reservoir. **Solar ground heating** supplies heat at the bottom layer. The cap limits rise, and cooler air can descend. The ceiling and ground close the vertical air boundaries. **Edge inflow** and the 2D compatibility mode keep their original source and sink rules.
+
+Heating patches, surface wetness and inlet variation evolve by blending seeded noise fields over simulation time. Wrapped surface noise stays continuous across both horizontal seams. Rendered cloud texture also moves with the simulation clock and freezes when paused.
 
 ## Tests and diagnostics
 

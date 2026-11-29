@@ -3,7 +3,7 @@ struct Display {
     slice: u32,
     vapour: u32,
     opacity: f32,
-    padding: u32,
+    time: f32,
 }
 @group(0) @binding(0) var<storage, read> field: array<vec4f>;
 @group(0) @binding(1) var<uniform> display: Display;
@@ -52,7 +52,8 @@ fn cloudTexture(pos: vec2f) -> f32 {
     let rainSky = mix(sky, vec3f(.22,.36,.46), clamp(water.w * 3, 0, .65));
     let density = (water.y + water.z) * display.opacity;
     let sunward = sampleField(pos - vec2f(.8,1.25));
-    let textureDetail = cloudTexture(pos * 1.4) + cloudTexture(pos * .6 + 31.7) - 1.;
+    let textureDetail = cloudTexture(pos * 1.4 + display.time * vec2f(.29,.11))
+        + cloudTexture(pos * .6 + 31.7 + display.time * vec2f(.12,.07)) - 1.;
     let lighting = clamp(.70 + 1.8 * (water.y + water.z - sunward.y - sunward.z) + .035 * textureDetail, .25, 1.);
     let alpha = select(1. - exp(-2.1 * density * (1. + .12 * textureDetail)), smoothstep(.02,.85,water.x), vapour);
     let iceTint = mix(vec3f(1.,.98,.95),vec3f(.86,.92,1.),clamp(water.z * 5, 0, 1));

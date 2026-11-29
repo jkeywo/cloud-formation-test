@@ -82,7 +82,7 @@ function gpuWorlds(device, context, { compute, render, project, pack, orbit }, t
     let side = 0;
 
     return {
-      frame(ticks, { opacity, vapour, section, slice, camera }, onComplete, onTiming) {
+      frame(ticks, { opacity, vapour, section, slice, camera, time }, onComplete, onTiming) {
         if (inFlight >= 2) return false;
         const encoder = device.createCommandEncoder();
         const timer = timing && onTiming ? frameTimer(device) : null;
@@ -110,6 +110,7 @@ function gpuWorlds(device, context, { compute, render, project, pack, orbit }, t
         } else {
           integers.set([width, height, depth, Number(section), slice, Number(vapour)]);
           floats[6] = opacity;
+          floats[7] = time;
           device.queue.writeBuffer(display, 0, packet);
           const projection = encoder.beginComputePass();
           projection.setPipeline(project);

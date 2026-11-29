@@ -400,8 +400,9 @@ function draw(count) {
   const section = view === 'section';
   const slice = tools.slice(depth);
   const vapour = settings.field === 'vapour';
-  const pose = view === 'orbit' ? camera.parameters(pixelWidth, pixelHeight, p.opacity, vapour, width) : null;
-  const display = { opacity: p.opacity, vapour, section, slice, camera: pose };
+  const time = (current.tick + count) / 60;
+  const pose = view === 'orbit' ? camera.parameters(pixelWidth, pixelHeight, p.opacity, vapour, width, time) : null;
+  const display = { opacity: p.opacity, vapour, section, slice, camera: pose, time };
   const sample = benchmark;
   const completed = () => {
     frameCount++;
@@ -427,7 +428,7 @@ function draw(count) {
       const rows = section || depth === 1 ? height : depth;
       const projection = wasm.weather_projection(width, height, depth, Number(section), slice);
       renderCpu.plane(new Float32Array(wasm.memory.buffer, projection, width * rows * 4),
-        width, rows, display.opacity, display.vapour, section);
+        width, rows, display.opacity, display.vapour, section, time);
     }
     completed();
   }
