@@ -22,6 +22,7 @@ function loadSettings() {
     backend: raw?.backend === 'gpu' ? 'gpu' : 'cpu',
     size: sizes.includes(raw?.size) ? raw.size : 512,
     volumeSize: volumeSizes.includes(raw?.volumeSize) ? raw.volumeSize : 64,
+    worldMode: raw?.worldMode === 'edges' ? 'edges' : 'wrapped',
     seed: validSeed(raw?.seed) ? raw.seed : 1,
     field: raw?.field === 'vapour' ? 'vapour' : 'cloud',
     slot: Number.isInteger(raw?.slot) && raw.slot >= 0 && raw.slot < 6 ? raw.slot : 0,
@@ -29,6 +30,8 @@ function loadSettings() {
       const old = raw?.slots?.[index];
       return {
         ...Object.fromEntries(views.map(view => [view, cleanParameters(view, old?.[view])])),
+        wrapped: cleanParameters('section', old?.wrapped ?? scenarioParameters(
+          Object.hasOwn(scenarios, old?.scenario) ? old.scenario : 'cumulus', true, true)),
         brush: cleanBrush(old?.brush),
         scenario: Object.hasOwn(scenarios, old?.scenario) ? old.scenario : '',
       };
@@ -39,7 +42,9 @@ function loadSettings() {
 const settings = loadSettings();
 const slot = () => settings.slots[settings.slot];
 const activeView = () => volume ? 'section' : settings.view;
-const preset = () => slot()[activeView()];
+const wrapped = () => volume && settings.worldMode === 'wrapped';
+const presetKey = () => wrapped() ? 'wrapped' : activeView();
+const preset = () => slot()[presetKey()];
 function save() {
   let existing;
   try { existing = JSON.parse(localStorage.getItem(key)); } catch {}
@@ -67,7 +72,7 @@ let frameCount = 0;
 let tickCount = 0;
 const tools = setUpBrush({
   current: world, preference: () => slot().brush, save, view: () => settings.view,
-  volume, ready: () => ready, paused: () => paused,
+  volume, wrapped, ready: () => ready, paused: () => paused,
   invalidate: () => {
     element('view-label').textContent = tools.description();
     dirty = true;
@@ -86,7 +91,7 @@ function world() {
   if (!current) {
     const { volumeSize, size } = settings;
     const dimensions = volume ? [volumeSize, volumeSize / 2, volumeSize] : [size, size, 1];
-    const initial = weatherWorld(dimensions, key === 'section', settings.seed, slot().scenario);
+    const initial = weatherWorld(dimensions, key === 'section', settings.seed, slot().scenario, wrapped());
     current = backend === 'gpu'
       ? { tick: 0, dimensions, gpu: gpu.world(initial) }
       : { tick: 0, ...initial };
@@ -113,6 +118,8 @@ function sync() {
     button.setAttribute('aria-pressed', Number(button.dataset.slot) === settings.slot);
   }
   element('backend').value = settings.backend;
+  element('world-label').hidden = !volume;
+  element('world-mode').value = settings.worldMode;
   element('size').value = volume ? settings.volumeSize : settings.size;
   element('seed').value = settings.seed;
   element('field').value = settings.field;
@@ -173,7 +180,7 @@ function fallback(message) {
 
 function updateParameter(name, value) {
   if (!Object.hasOwn(preset(), name) || !Number.isFinite(value)) return false;
-  slot()[activeView()] = cleanParameters(activeView(), { ...preset(), [name]: value });
+  slot()[presetKey()] = cleanParameters(activeView(), { ...preset(), [name]: value });
   save();
   dirty = true;
   return true;
@@ -184,14 +191,15 @@ function buildControls() {
   panel.replaceChildren();
   const sky = activeView() === 'section';
   for (const [title, names] of [
-    [volume ? 'Boundary flow' : 'Transport', ['windDirection', 'windSpeed', ...(sky ? ['shear'] : []),
-      ...(volume ? ['inletWidth', 'inletVariation', 'inletRipple'] : [])]],
-    ['Formation', sky ? ['moisture', ...(!volume ? ['lift'] : []), 'stability', 'cap', 'temperature', 'freezing',
-      'upperMoisture', 'moistureHeight', 'rain'] : ['moisture', 'bandStrength']],
-    ...(volume ? [['Surface energy', ['lift', 'thermalVariation', 'thermalScale']]] : []),
-    ['Inputs and sinks', ['sourceCycle', 'drying']],
-    ['Advanced', ['mixing', 'gradient', 'moistureDepth', 'condensation', 'evaporation',
-      ...(volume ? ['moistureFalloff', 'convectionFeedback', 'inversionCooling'] : [])]
+    ...(!wrapped() ? [[volume ? 'Boundary flow' : 'Transport', ['windDirection', 'windSpeed', ...(sky ? ['shear'] : []),
+      ...(volume ? ['inletWidth', 'inletVariation', 'inletRipple'] : [])]]] : []),
+    ['Formation', sky ? ['stability', 'cap', 'temperature', 'freezing', 'rain',
+      ...(!wrapped() ? ['moisture', ...(!volume ? ['lift'] : []), 'upperMoisture', 'moistureHeight'] : [])]
+      : ['moisture', 'bandStrength']],
+    ...(volume ? [['Surface energy', ['lift', 'thermalVariation', 'thermalScale', ...(wrapped() ? ['moisture', 'sourceCycle'] : [])]]] : []),
+    ...(!wrapped() ? [['Inputs and sinks', ['sourceCycle', 'drying']]] : []),
+    ['Advanced', ['mixing', 'gradient', ...(!wrapped() ? ['moistureDepth'] : []), 'condensation', 'evaporation',
+      ...(volume ? [...(!wrapped() ? ['moistureFalloff'] : []), 'convectionFeedback', 'inversionCooling'] : [])]
       .filter(name => Object.hasOwn(preset(), name))],
     ['Appearance', ['opacity']],
   ]) {
@@ -208,7 +216,8 @@ function buildControls() {
         windDirection: 'Inflow direction', windSpeed: 'Boundary inflow speed', shear: 'Inflow shear',
         lift: 'Solar ground heating', sourceCycle: 'Heating and front cycle',
       };
-      const caption = (volume && boundaryLabels[name]) || (sky && name === 'moisture' ? 'Surface moisture'
+      const surfaceLabels = { moisture: 'Ground evaporation', sourceCycle: 'Solar cycle' };
+      const caption = (wrapped() && surfaceLabels[name]) || (volume && boundaryLabels[name]) || (sky && name === 'moisture' ? 'Surface moisture'
         : name === 'lift' ? 'Background lift' : labelText);
       const label = document.createElement('label');
       label.className = 'slider';
@@ -287,6 +296,13 @@ if (volume) {
   element('size').replaceChildren(...volumeSizes.map(size =>
     new Option(`${size} × ${size} × ${size / 2}`, size)));
 }
+element('world-mode').onchange = event => {
+  settings.worldMode = event.target.value;
+  resetWorld(true);
+  save();
+  buildControls();
+  sync();
+};
 element('size').onchange = event => {
   settings[volume ? 'volumeSize' : 'size'] = Number(event.target.value);
   resetWorld(true);
@@ -318,7 +334,7 @@ element('step').onclick = () => { if (paused) pendingSteps++; };
 element('restart').onclick = () => resetWorld(false);
 element('reset').onclick = () => {
   settings.slots[settings.slot] = { satellite: cleanParameters('satellite'), section: cleanParameters('section'),
-    brush: cleanBrush(), scenario: '' };
+    wrapped: cleanParameters('section', scenarioParameters('cumulus', true, true)), brush: cleanBrush(), scenario: '' };
   save();
   buildControls();
   dirty = true;
@@ -328,7 +344,7 @@ for (const [id, scenario] of Object.entries(scenarios)) element('scenario').add(
 element('load-scenario').onclick = () => {
   const name = element('scenario').value;
   slot().scenario = name;
-  slot().section = cleanParameters('section', scenarioParameters(name, volume));
+  slot()[volume ? presetKey() : 'section'] = cleanParameters('section', scenarioParameters(name, volume, wrapped()));
   if (!volume) settings.view = 'section';
   save();
   buildControls();
@@ -379,7 +395,7 @@ function draw(count) {
     const batch = brushBatch(current, used, true);
     used += batch.used;
     return { values: weatherTick(p, current.tick + index, current.dimensions, activeView() === 'section',
-      batch.brush.length / 8, settings.seed), brush: batch.brush };
+      batch.brush.length / 8, settings.seed, wrapped()), brush: batch.brush };
   });
   const section = view === 'section';
   const slice = tools.slice(depth);

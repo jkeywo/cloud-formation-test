@@ -16,7 +16,7 @@ export function cleanBrush(raw) {
   };
 }
 
-export function setUpBrush({ current, preference, save, view, volume, ready, paused, invalidate }) {
+export function setUpBrush({ current, preference, save, view, volume, wrapped, ready, paused, invalidate }) {
   let action = 'paint';
   let selection;
   let active;
@@ -42,7 +42,7 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
   function renderOverlay() {
     const entry = ready() ? current() : null;
     overlay.replaceChildren();
-    if (!entry || view() === 'orbit') return;
+    if (!entry || view() === 'orbit' || wrapped()) return;
     function marker(b, classes, radius) {
       const point = displayPosition(b);
       if (!point) return;
@@ -65,6 +65,7 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
     const entry = ready() ? current() : null;
     const pins = entry?.pins ?? [];
     const orbit = view() === 'orbit';
+    const inspect = wrapped();
     if (!pins.some(pin => pin.id === selection)) selection = undefined;
     if (action === 'move' && !selection) action = 'paint';
     element('brush-tool').options[2].disabled = !volume && view() === 'satellite';
@@ -76,8 +77,9 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
     element('brush-tool').value = options.kind;
     for (const name of ['size', 'strength', 'depth']) element('brush-' + name).value = options[name];
     element('edit-slice').hidden = !orbit;
+    element('edit-slice').textContent = inspect ? 'Inspect a slice' : 'Edit a slice';
     element('reset-camera').hidden = !orbit;
-    element('brush-editor').hidden = orbit;
+    element('brush-editor').hidden = orbit || inspect;
     element('slice-label').hidden = !volume || orbit;
     element('depth-label').hidden = !volume || orbit;
     element('brush-slice').value = slices[view()] ?? 50;
@@ -94,7 +96,9 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
     for (const pin of pins) list.add(new Option(`${kinds[pin.kind]} ${pin.id}`, pin.id));
     list.value = selection ?? '';
     list.disabled = orbit;
-    element('brush-help').textContent = orbit ? 'Drag to rotate. Edit a slice to set edge conditions.'
+    element('brush-help').textContent = inspect
+      ? (orbit ? 'Drag to rotate the wrapped atmosphere.' : 'Change the slice to inspect the wrapped atmosphere.')
+      : orbit ? 'Drag to rotate. Edit a slice to set edge conditions.'
       : action === 'move' ? 'Tap the new source position.'
       : action === 'pin' ? 'Tap the canvas to pin a source.'
         : volume ? 'Drag to apply the selected condition at the nearest edge.'
@@ -127,7 +131,7 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
   }
 
   function paint(event) {
-    if (!ready() || view() === 'orbit') return;
+    if (!ready() || view() === 'orbit' || wrapped()) return;
     cursor = point(event);
     if (active?.id === event.pointerId && active.entry === current()) {
       const a = active.point;
@@ -147,7 +151,7 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
 
   for (const target of viewport.querySelectorAll('canvas')) {
     target.addEventListener('pointerdown', event => {
-      if (!ready() || view() === 'orbit' || event.button !== 0 || active) return;
+      if (!ready() || view() === 'orbit' || wrapped() || event.button !== 0 || active) return;
       const entry = current();
       const b = point(event);
       if (action === 'pin') {
@@ -206,7 +210,7 @@ export function setUpBrush({ current, preference, save, view, volume, ready, pau
     refresh() { active = undefined; cursor = undefined; action = 'paint'; refresh(); },
     renderOverlay,
     description() {
-      if (view() === 'orbit') return '3D ATMOSPHERE';
+      if (view() === 'orbit') return wrapped() ? '3D · WRAPPED WORLD' : '3D ATMOSPHERE';
       const label = view() === 'satellite' ? 'SATELLITE' : 'CROSS-SECTION';
       return volume ? `${label} · ${slices[view()]}% ${view() === 'satellite' ? 'ALTITUDE' : 'DEPTH'}` : label;
     },

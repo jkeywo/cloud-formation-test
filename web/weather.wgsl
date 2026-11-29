@@ -8,26 +8,41 @@ struct Configuration { data: array<vec4f, 9> }
 
 fn p(index: u32) -> f32 { return config.data[index / 4][index % 4]; }
 fn unit(value: f32) -> f32 { return clamp(value, 0, 1); }
+fn boundWater(value: f32, wrapped: bool) -> f32 { return select(unit(value),max(0,value),wrapped); }
 fn groundHash(x: u32, z: u32, seed: u32) -> f32 {
     var value = (x * 0x9e3779b9u) ^ (z * 0x85ebca6bu) ^ seed;
     value = (value ^ (value >> 16u)) * 0x7feb352du;
     value = (value ^ (value >> 15u)) * 0x846ca68bu;
     return f32((value ^ (value >> 16u)) >> 8u) / 16777216.;
 }
-fn groundNoise(x: f32, z: f32, seed: u32) -> f32 {
+fn periodicHash(x: u32, z: u32, seed: u32, period: u32) -> f32 {
+    if (period > 0) { return groundHash(x % period,z % period,seed); }
+    return groundHash(x,z,seed);
+}
+fn groundNoise(x: f32, z: f32, seed: u32, period: u32) -> f32 {
     let i = u32(x);
     let j = u32(z);
     let a = smoothstep(0.,1.,x - f32(i));
     let b = smoothstep(0.,1.,z - f32(j));
-    return mix(mix(groundHash(i,j,seed),groundHash(i+1,j,seed),a),
-        mix(groundHash(i,j+1,seed),groundHash(i+1,j+1,seed),a),b);
+    return mix(mix(periodicHash(i,j,seed,period),periodicHash(i+1,j,seed,period),a),
+        mix(periodicHash(i,j+1,seed,period),periodicHash(i+1,j+1,seed,period),a),b);
+}
+fn horizontalFlux(before: f32, after: f32) -> f32 { return (before + after - 1) * .10; }
+fn flux(speed: vec4f, upstream: vec4f, downstream: vec4f) -> vec4f {
+    return speed * select(downstream,upstream,speed >= vec4f(0));
 }
 fn index(x: i32, y: i32, z: i32, dims: vec3i, sky: bool) -> u32 {
     let row = select(y & (dims.y - 1), clamp(y, 0, dims.y - 1), sky);
-    let open = dims.z > 1;
+    let open = dims.z > 1 && p(33) == 0;
     let layer = select(z & (dims.z - 1),clamp(z,0,dims.z - 1),open);
     let column = select(x & (dims.x - 1),clamp(x,0,dims.x - 1),open);
     return u32((layer * dims.y + row) * dims.x + column);
+}
+fn verticalFlux(below: Cell, above: Cell, height: f32) -> f32 {
+    let inversion = .12 + .88 * unit((p(16) - height) * 11 + .45);
+    let anomaly = (below.air.x + above.air.x) * .5 - (.025 + p(24) * .105);
+    return clamp(anomaly * (1.35 - p(15)) * inversion * .9
+        + (below.air.y - above.air.y) * .10 - (below.water.w + above.water.w) * .06, -.14, .14);
 }
 
 @compute @workgroup_size(8, 8)
@@ -37,10 +52,13 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     if (any(xyz >= dims)) { return; }
     let sky = p(3) != 0;
     let open = dims.z > 1;
+    let wrapped = open && p(33) != 0;
+    let sides = open && !wrapped;
     let x = xyz.x;
     let y = xyz.y;
     let z = xyz.z;
     let altitude = 1 - f32(y) / f32(dims.y - 1);
+    let layerStep = 11. / f32(dims.y - 1);
     let scale = vec3f(dims) / vec3f(256, 128, 256);
     let layer = select(0, max(0, 1 - abs(altitude - p(16)) * 8), sky);
     let cap = select(1, unit((p(16) - altitude) * 11 + .45), sky);
@@ -49,17 +67,21 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     let a = previous[i];
     let edgeX = x == 0 || x == dims.x - 1;
     let edgeZ = open && (z == 0 || z == dims.z - 1);
-    let edge = open && (edgeX || edgeZ);
+    let edge = sides && (edgeX || edgeZ);
     let inwardX = select(select(0.,-1.,x == dims.x - 1),1.,x == 0);
     let inwardZ = select(select(0.,-1.,z == dims.z - 1),1.,z == 0);
-    let left = previous[index(x - 1,y,z,dims,sky)].air;
-    let right = previous[index(x + 1,y,z,dims,sky)].air;
-    let near = previous[index(x,y,z - 1,dims,sky)].air;
-    let far = previous[index(x,y,z + 1,dims,sky)].air;
+    let west = previous[index(x - 1,y,z,dims,sky)];
+    let east = previous[index(x + 1,y,z,dims,sky)];
+    let north = previous[index(x,y,z - 1,dims,sky)];
+    let south = previous[index(x,y,z + 1,dims,sky)];
+    let left = west.air;
+    let right = east.air;
+    let near = north.air;
+    let far = south.air;
     let ux = select(clamp((p(5) + select(0, p(19) * altitude, sky)) * scale.x, -.8, .8),
         (a.air.z - .5) * 1.30, open);
     let uz = select(0,(a.air.w - .5) * 1.30,open);
-    let inflow = max(0,inwardX * p(5)) + max(0,inwardZ * p(6));
+    let inflow = select(0,max(0,inwardX * p(5)) + max(0,inwardZ * p(6)),sides);
     let nx = previous[index(x + select(-1, 1, ux < 0), y, z, dims, sky)].water;
     let nz = previous[index(x, y, z + select(-1, 1, uz < 0), dims, sky)].water;
     let below = previous[index(x, y + 1, z, dims, sky)];
@@ -78,8 +100,22 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     let wx = abs(ux) * .55;
     let wy = abs(uy) * .62;
     let mixAmount = p(9) * .18;
-    let water = a.water + wx * (nx - a.water) + wy * (ny - a.water) + abs(uz) * .45 * (nz - a.water)
+    var water = a.water + wx * (nx - a.water) + wy * (ny - a.water) + abs(uz) * .45 * (nz - a.water)
         + mixAmount * (up + down - 2 * a.water);
+    if (wrapped) {
+        let halfLayer = .5 / f32(dims.y - 1);
+        let lower = select(0,verticalFlux(below,a,altitude - halfLayer),y < dims.y - 1);
+        let upper = select(0,verticalFlux(a,above,altitude + halfLayer),y > 0);
+        let drift = vec4f(1,1,1,.65);
+        water = a.water + flux(drift * horizontalFlux(left.z,a.air.z),west.water,a.water)
+            - flux(drift * horizontalFlux(a.air.z,right.z),a.water,east.water)
+            + flux(drift * horizontalFlux(near.w,a.air.w),north.water,a.water)
+            - flux(drift * horizontalFlux(a.air.w,far.w),a.water,south.water)
+            + flux(vec4f(vec3f(lower),lower * .65 - .30),up,a.water)
+            - flux(vec4f(vec3f(upper),upper * .65 - select(0,.30,y > 0)),a.water,down)
+            + vec4f(vec3f(.009 + p(9) * .065),0) *
+                (west.water + east.water + north.water + south.water + up + down - 6 * a.water);
+    }
     let ground = unit(1 - altitude * 9);
     var vapour = water.x;
     if (!open) { vapour += p(8) * select(forcing * forcing * p(12), ground * (.015 + .985 * forcing), sky) * supply; }
@@ -90,9 +126,9 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
         var wet = 1.;
         if (p(28) > 0 || p(30) > 0) {
             let seed = u32(p(25));
-            let variation = groundNoise(along * 7, 1 + altitude * 4 + supply * .55, seed ^ 4321u);
+            let variation = groundNoise(along * 7, 1 + altitude * 4 + supply * .55, seed ^ 4321u, 0);
             wet += p(28) * (unit((variation - .30) * 2.6) - 1);
-            centreHeight += p(30) * (groundNoise(along * 5, 2 + supply * .35, seed ^ 1409u) - .5);
+            centreHeight += p(30) * (groundNoise(along * 5, 2 + supply * .35, seed ^ 1409u, 0) - .5);
         }
         if (p(29) < 1) {
             let offset = (along - .5) / (p(29) * .5);
@@ -107,7 +143,7 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     }
     let moistHeight = p(22) + (a.air.w - .5) * .18;
     if (sky && !open) { vapour += p(21) * unit(1 - abs(altitude - moistHeight) / p(14)) * forcing * supply; }
-    let exchange = p(23) * (.35 + .65 * (1 - forcing)) * (1 + a.water.w);
+    let exchange = select(p(23) * (.35 + .65 * (1 - forcing)) * (1 + a.water.w),0,wrapped);
     vapour -= exchange * max(0, vapour - .16);
     var localLift = a.air.x * .965;
     var pressure = a.air.y;
@@ -121,22 +157,25 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
         localLift = (heat + wx * (nxHeat - heat) + wy * (nyHeat - heat) + abs(uz) * .45 * (nzHeat - heat)
             + mixAmount * (below.air.x + above.air.x - 2 * heat)) * .988;
         if (y == dims.y - 1) {
-            let u = f32(x) / f32(dims.x - 1);
-            let v = f32(z) / f32(dims.z - 1);
-            var heatInput = supply * (.45 + .55 * abs(2 * u - 1) * abs(2 * v - 1));
+            let u = f32(x) / f32(select(dims.x - 1,dims.x,wrapped));
+            let v = f32(z) / f32(select(dims.z - 1,dims.z,wrapped));
+            let seed = u32(p(25));
+            var heatInput = supply * select(.45 + .55 * abs(2 * u - 1) * abs(2 * v - 1),.68,wrapped);
             if (p(24) > 0) {
-                let seed = u32(p(25));
-                let warmPatch = groundNoise(u * p(31),v * p(31),seed);
-                let phase = p(7) + groundNoise(u * 6,v * 6,seed ^ 7369u);
+                let warmPatch = groundNoise(u * p(31),v * p(31),seed,select(0u,u32(p(31)),wrapped));
+                let phase = p(7) + groundNoise(u * 6,v * 6,seed ^ 7369u,select(0u,6u,wrapped));
                 let thermalPulse = unit(1 - abs(fract(phase) - .5) * 2);
                 let hot = unit((warmPatch - .50) * 2.85);
-                let inland = unit(min(min(u,1 - u),min(v,1 - v)) * 9);
+                let inland = select(unit(min(min(u,1 - u),min(v,1 - v)) * 9),1,wrapped);
                 heatInput += p(24) * (hot * hot * thermalPulse * inland * 2.3 - heatInput);
             }
             localLift += (1 - localLift) * p(12) * .035 * heatInput;
+            if (wrapped) {
+                let wetness = .4 + .6 * groundNoise(u * 5,v * 5,seed ^ 19237u,5);
+                vapour += max(0,1 - vapour) * p(8) * wetness * (.35 + heatInput * 1.1);
+            }
         }
         let mean = (left.y + right.y + near.y + far.y) * .25;
-        let layerStep = 11. / f32(dims.y - 1);
         let risingBelow = select(0,below.air.x * unit((p(16) - altitude) * 11 + .45 + layerStep),y < dims.y - 1);
         let risingAbove = select(0,above.air.x * unit((p(16) - altitude) * 11 + .45 - layerStep),y > 0);
         let verticalDivergence = (risingAbove - risingBelow) * (1.5 - p(15));
@@ -145,8 +184,8 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
         if (inflow > 0) { pressure += (.5 + unit(inflow) * .26 * supply - pressure) * .10; }
         vx += (left.y - right.y) * .15 + (.5 - vx) * .012;
         vz += (near.y - far.y) * .15 + (.5 - vz) * .012;
-        if (edgeX) { vx += (.5 + clamp(p(5) + p(19) * altitude * abs(p(5)), -.85, .85) * .45 - vx) * .11; }
-        if (edgeZ) { vz += (.5 + clamp(p(6), -.85, .85) * .45 - vz) * .11; }
+        if (sides && edgeX) { vx += (.5 + clamp(p(5) + p(19) * altitude * abs(p(5)), -.85, .85) * .45 - vx) * .11; }
+        if (sides && edgeZ) { vz += (.5 + clamp(p(6), -.85, .85) * .45 - vz) * .11; }
     }
     for (var j = 0u; j < u32(p(4)) && (!open || edge); j++) {
         let b = brushes[j];
@@ -170,13 +209,16 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
         else if (b.effect.z == 2) { localLift += falloff * b.effect.y; }
         else { vapour += falloff * b.effect.y * select(1.0, -1.0, b.effect.z == 1); }
     }
-    vapour = unit(vapour * .9985);
-    var cloud = unit(water.y);
-    var ice = unit(water.z);
-    var rain = select(0, unit(a.water.w + wx * (nx.w - a.water.w) + .64 * (down.w - a.water.w)), sky);
+    vapour = boundWater(vapour * select(.9985,1,wrapped),wrapped);
+    var cloud = boundWater(water.y,wrapped);
+    var ice = boundWater(water.z,wrapped);
+    var rain = select(select(0, unit(a.water.w + wx * (nx.w - a.water.w) + .64 * (down.w - a.water.w)), sky),max(0,water.w),wrapped);
+    let inversionWarmth = select(.17,.24 + .08 * p(24),wrapped);
+    let atmosphereSaturation = clamp(.78 + p(17) * .16 +
+        select(0,localLift * .14 - max(0,uy) * .36 * p(27),open) - p(13) * altitude * .73
+        - layer * (.19 * p(15) + select(0,p(32),open)) + (1 - cap) * inversionWarmth + ground * .19, .09, 1);
     let saturation = select(.68 - p(12) * forcing * .30,
-        clamp(.78 + p(17) * .16 + select(0,localLift * .14 - max(0,uy) * .36 * p(27),open) - p(13) * altitude * .73
-          - layer * (.19 * p(15) + select(0,p(32),open)) + (1 - cap) * .17 + ground * .19, .09, 1), sky);
+        select(atmosphereSaturation,max(atmosphereSaturation,1.23 - altitude * 9),wrapped),sky);
     let excess = vapour - saturation;
     let condensed = max(0, excess) * p(10);
     vapour -= condensed;
@@ -196,10 +238,12 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     vapour += lostCloud + lostIce;
     if (open) { localLift += p(27) * .30 * (condensed - lostCloud - lostIce); }
     let precip = select(0, max(0, cloud - (.24 - .15 * p(20))) * p(20) * .18, sky);
+    let icePrecip = select(0,max(0,ice - .20) * p(20) * .075,wrapped);
     let rainLoss = min(rain, max(0, saturation - vapour) * .07);
-    rain = (rain + precip - rainLoss) * select(1, .68, y == dims.y - 1);
-    let retained = select(1,1 - max(0,-inwardX * ux) * .38 - max(0,-inwardZ * uz) * .38,open);
-    next[i] = Cell(clamp(vec4f(vapour + rainLoss, (cloud - precip) * (1 - exchange * .8),
-        ice * (1 - exchange * .45), rain) * retained, vec4f(0), vec4f(1)),
+    rain = (rain + precip + icePrecip - rainLoss) * select(1, .68, !wrapped && y == dims.y - 1);
+    let retained = select(1,1 - max(0,-inwardX * ux) * .38 - max(0,-inwardZ * uz) * .38,sides);
+    let finalWater = vec4f(vapour + rainLoss, (cloud - precip) * (1 - exchange * .8),
+        (ice - icePrecip) * (1 - exchange * .45), rain) * retained;
+    next[i] = Cell(select(clamp(finalWater,vec4f(0),vec4f(1)),max(vec4f(0),finalWater),wrapped),
         clamp(vec4f(localLift * retained,pressure,vx,vz),vec4f(0),vec4f(1)));
 }

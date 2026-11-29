@@ -4,9 +4,9 @@ import { initialWorld, cleanParameters, scenarioParameters, weatherParameterCoun
 
 const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]));
 const wasm = instance.exports;
-function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, after) {
-  const initial = weatherWorld(dimensions, sky, seed, scenario);
-  const recipe = scenario ? scenarioParameters(scenario, dimensions[2] > 1) : {};
+function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, after, wrapped = false) {
+  const initial = weatherWorld(dimensions, sky, seed, scenario, wrapped);
+  const recipe = scenario ? scenarioParameters(scenario, dimensions[2] > 1, wrapped) : {};
   const p = cleanParameters(sky ? 'section' : 'satellite', { ...recipe, ...change });
   function state() {
     return new Float32Array(wasm.memory.buffer, wasm.weather_state(), initial.state.length);
@@ -17,7 +17,7 @@ function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, a
   for (let i = 0; i < ticks; i++) {
     const brush = before?.(i) ?? [];
     input.set(brush);
-    config.set(weatherTick(p, i, dimensions, sky, brush.length / 8, seed));
+    config.set(weatherTick(p, i, dimensions, sky, brush.length / 8, seed, wrapped));
     wasm.weather_tick();
     if (after) after(i + 1, state());
   }
@@ -218,6 +218,23 @@ for (const seed of [1, 7]) {
 }
 const coarseCirrus = cloudShape(simulate([32, 16, 32], true, 1, 'cirrus', 360), [32, 16, 32]);
 assert.ok(coarseCirrus.ice > 20, 'The thin cirrus inlet still resolves at the lowest grid resolution');
+
+const wrappedCumulus = simulate(sharedGrid, true, 1, 'cumulus', 360, {}, undefined, undefined, true);
+let interiorCloud = 0;
+const quadrants = new Set();
+for (let cell = 0; cell < wrappedCumulus.length / 8; cell++) {
+  const x = cell % 64;
+  const altitude = 31 - Math.floor(cell / 64) % 32;
+  const z = Math.floor(cell / (64 * 32));
+  if (altitude < 6 || Math.min(x, 63 - x, z, 63 - z) < 8 || wrappedCumulus[cell * 8 + 1] < .035) continue;
+  interiorCloud++;
+  quadrants.add(Number(x >= 32) + 2 * Number(z >= 32));
+}
+assert.ok(interiorCloud > 200 && quadrants.size === 4, 'Ground evaporation can form elevated clouds throughout the wrapped world');
+const wrappedStorm = cloudShape(simulate(sharedGrid, true, 1, 'storm', 480, {}, undefined, undefined, true), sharedGrid);
+assert.ok(wrappedStorm.ice > 500 && wrappedStorm.lowRain > 10,
+  'The wrapped storm produces ice aloft and liquid precipitation lower down');
+
 const atmosphere = { moisture: 0, upperMoisture: 0 };
 const retained = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: 0 });
 const exhausted = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: .035 });

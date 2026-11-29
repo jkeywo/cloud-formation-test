@@ -79,4 +79,50 @@ int main() {
     const float ice = cell(3, 1)[2];
     weather_tick();
     check(cell(3, 1)[2] < ice, "Dry air erodes an ice cloud");
+
+    p = reset(depth, true);
+    p[33] = 1;
+    for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) cell(x, y, z)[6] = cell(x, y, z)[7] = .7f;
+    cell(width - 1, 3, depth - 1)[0] = .5f;
+    weather_tick();
+    check(cell(0, 3, depth - 1)[0] > 0 && cell(width - 1, 3, 0)[0] > 0,
+          "The wrapped volume transports water across both horizontal seams");
+    float vapour = 0;
+    for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) vapour += cell(x, y, z)[0];
+    check(std::abs(vapour - .5f) < 1e-6f, "Periodic transport conserves the water crossing a face");
+
+    p = reset(depth, true);
+    p[33] = 1;
+    p[10] = .3f;
+    p[11] = .3f;
+    p[13] = .7f;
+    p[23] = .03f;
+    cell(3, 1, 1)[0] = 1.f;
+    cell(3, 1, 1)[4] = .7f;
+    for (int tick = 0; tick < 120; ++tick) weather_tick();
+    float atmosphericWater = 0;
+    for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) atmosphericWater += cell(x,y,z)[0] + cell(x,y,z)[1] + cell(x,y,z)[2];
+    check(std::abs(atmosphericWater - 1.f) < 1e-4f,
+          "Wrapped transport and phase changes conserve water when evaporation and rain are off");
+
+    p = reset(depth, true);
+    p[33] = 1;
+    p[8] = .02f;
+    p[12] = 2;
+    weather_tick();
+    check(cell(2, height - 1, 1)[0] > 0 && cell(2, height - 1, 1)[4] > 0 &&
+          cell(2, height - 2, 1)[0] == 0 && cell(2, height - 2, 1)[4] == 0,
+          "Evaporation and solar heating enter at the bottom layer");
+
+    p = reset(depth, true);
+    p[33] = 1;
+    for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) cell(x, y, z)[0] = 1.25f;
+    cell(3, height - 1, 1)[3] = .5f;
+    weather_tick();
+    check(std::abs(cell(3, height - 1, 1)[3] - .35f) < 1e-6f && cell(3, 0, 1)[3] == 0,
+          "Rain drains into the ground without wrapping vertically");
 }

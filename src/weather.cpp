@@ -22,14 +22,17 @@ float ground_hash(unsigned x, unsigned z, unsigned seed) {
     value = (value ^ (value >> 15)) * 0x846ca68bu;
     return float((value ^ (value >> 16)) >> 8) / 16777216.f;
 }
-float ground_noise(float x, float z, unsigned seed) {
+float ground_noise(float x, float z, unsigned seed, unsigned period = 0) {
     const auto i = unsigned(x), j = unsigned(z);
     float a = x - i, b = z - j;
     a = a * a * (3 - 2 * a);
     b = b * b * (3 - 2 * b);
-    return mix(mix(ground_hash(i,j,seed), ground_hash(i+1,j,seed),a),
-        mix(ground_hash(i,j+1,seed), ground_hash(i+1,j+1,seed),a),b);
+    auto sample = [=](unsigned u, unsigned v) {
+        return ground_hash(period ? u % period : u, period ? v % period : v, seed);
+    };
+    return mix(mix(sample(i,j), sample(i+1,j),a), mix(sample(i,j+1), sample(i+1,j+1),a),b);
 }
+float flux(float speed, float upstream, float downstream) { return speed * (speed >= 0 ? upstream : downstream); }
 }
 
 extern "C" {
@@ -41,6 +44,8 @@ void weather_tick() {
     const int w = int(p[0]), h = int(p[1]), d = int(p[2]);
     const bool sky = p[3] != 0;
     const bool open = d > 1;
+    const bool wrapped = open && p[33] != 0;
+    const bool sides = open && !wrapped;
     const int stamps = int(p[4]);
     if (w < 2 || h < 2 || d < 1 || w > 1024 || h > 1024 || d > 128 ||
         w * h * d > capacity || stamps < 0 || stamps > 128 ||
@@ -49,11 +54,12 @@ void weather_tick() {
     const auto* old = states[side];
     auto* next = states[side ^ 1];
     auto id = [=](int x, int y, int z) {
-        return ((open ? limit(z, d - 1) : z & (d - 1)) * h +
-            (sky ? limit(y, h - 1) : y & (h - 1))) * w + (open ? limit(x, w - 1) : x & (w - 1));
+        return ((sides ? limit(z, d - 1) : z & (d - 1)) * h +
+            (sky ? limit(y, h - 1) : y & (h - 1))) * w + (sides ? limit(x, w - 1) : x & (w - 1));
     };
     for (int z = 0; z < d; ++z) for (int y = 0; y < h; ++y) {
         const float altitude = 1.0f - float(y) / (h - 1);
+        const float layerStep = 11.f / float(h - 1);
         const float layer = sky ? max(0, 1 - abs(altitude - p[16]) * 8) : 0;
         const float cap = sky ? clamp((p[16] - altitude) * 11 + 0.45f) : 1;
         const float legacyX = clamp((p[5] + p[19] * altitude * float(sky)) * xscale, -.8f, .8f);
@@ -63,14 +69,14 @@ void weather_tick() {
             const Cell a = old[i];
             const bool edgeX = x == 0 || x == w - 1;
             const bool edgeZ = open && (z == 0 || z == d - 1);
-            const bool edge = open && (edgeX || edgeZ);
+            const bool edge = sides && (edgeX || edgeZ);
             const float inwardX = x == 0 ? 1.f : (x == w - 1 ? -1.f : 0.f);
             const float inwardZ = z == 0 ? 1.f : (z == d - 1 ? -1.f : 0.f);
             const Cell left = old[id(x - 1, y, z)], right = old[id(x + 1, y, z)];
             const Cell near = old[id(x, y, z - 1)], far = old[id(x, y, z + 1)];
             const float ux = open ? (a.phase - .5f) * 1.30f : legacyX;
             const float uz = open ? (a.layerOffset - .5f) * 1.30f : 0.f;
-            const float inflow = max(0.f, inwardX * p[5]) + max(0.f, inwardZ * p[6]);
+            const float inflow = sides ? max(0.f, inwardX * p[5]) + max(0.f, inwardZ * p[6]) : 0;
             const Cell nx = old[id(x + (ux < 0 ? 1 : -1), y, z)];
             const Cell nz = d > 1 ? old[id(x, y, z + (uz < 0 ? 1 : -1))] : a;
             const Cell up = old[id(x, y + 1, z)];
@@ -93,8 +99,38 @@ void weather_tick() {
                 return at + wx * (nx.*value - at) + wy * (ny.*value - at) + wz * (nz.*value - at)
                     + mix * (up.*value + down.*value - 2 * at);
             };
+            float westFlux = 0, eastFlux = 0, northFlux = 0, southFlux = 0, lowerFlux = 0, upperFlux = 0;
+            if (wrapped) {
+                auto face = [](float before, float after) { return (before + after - 1) * .10f; };
+                westFlux = face(left.phase, a.phase);
+                eastFlux = face(a.phase, right.phase);
+                northFlux = face(near.layerOffset, a.layerOffset);
+                southFlux = face(a.layerOffset, far.layerOffset);
+                // Warm patches rise relative to their surroundings. The cooler air descends,
+                // so the entire capped layer is not fed by a uniform upward current.
+                auto vertical = [&](Cell below, Cell above, float height) {
+                    const float inversion = .12f + .88f * clamp((p[16] - height) * 11 + .45f);
+                    const float anomaly = (below.lift + above.lift) * .5f - (.025f + p[24] * .105f);
+                    return clamp(anomaly * (1.35f - p[15]) * inversion * .9f
+                        + (below.forcing - above.forcing) * .10f - (below.rain + above.rain) * .06f, -.14f, .14f);
+                };
+                const float halfLayer = .5f / (h - 1);
+                if (y < h - 1) lowerFlux = vertical(up, a, altitude - halfLayer);
+                if (y > 0) upperFlux = vertical(a, down, altitude + halfLayer);
+            }
+            auto moveWater = [&](float Cell::*value, bool falling = false) {
+                const float at = a.*value;
+                const float drift = falling ? .65f : 1.f;
+                const float fromBelow = lowerFlux * drift - (falling ? .30f : 0);
+                const float toAbove = upperFlux * drift - (falling && y > 0 ? .30f : 0);
+                const float diffusion = falling ? 0 : .009f + p[9] * .065f;
+                return at + flux(westFlux * drift, left.*value, at) - flux(eastFlux * drift, at, right.*value)
+                    + flux(northFlux * drift, near.*value, at) - flux(southFlux * drift, at, far.*value)
+                    + flux(fromBelow, up.*value, at) - flux(toAbove, at, down.*value)
+                    + diffusion * (left.*value + right.*value + near.*value + far.*value + up.*value + down.*value - 6 * at);
+            };
             const float ground = clamp(1 - altitude * 9);
-            float vapour = transport(&Cell::v);
+            float vapour = wrapped ? moveWater(&Cell::v) : transport(&Cell::v);
             if (!open) vapour += p[8] * (sky ? ground * (.015f + .985f * forcing) :
                 forcing * forcing * p[12]) * supply;
             if (edge && inflow > 0) {
@@ -120,27 +156,31 @@ void weather_tick() {
             }
             const float moistHeight = p[22] + (a.layerOffset - .5f) * .18f;
             if (sky && !open) vapour += p[21] * clamp(1 - abs(altitude - moistHeight) / p[14]) * forcing * supply;
-            const float exchange = p[23] * (.35f + .65f * (1 - forcing)) * (1 + a.rain);
+            const float exchange = wrapped ? 0 : p[23] * (.35f + .65f * (1 - forcing)) * (1 + a.rain);
             vapour -= exchange * max(0, vapour - .16f);
             float localLift = open ? transport(&Cell::lift) * .988f : a.lift * .965f;
             if (open && y == h - 1) {
-                float heatInput = supply * (.45f + .55f * abs(2.f * x / (w - 1) - 1) * abs(2.f * z / (d - 1) - 1));
+                float heatInput = wrapped ? supply * .68f :
+                    supply * (.45f + .55f * abs(2.f * x / (w - 1) - 1) * abs(2.f * z / (d - 1) - 1));
+                const float u = float(x) / (wrapped ? w : w - 1), v = float(z) / (wrapped ? d : d - 1);
+                const auto seed = unsigned(p[25]);
                 if (p[24] > 0) {
-                    const float u = float(x) / (w - 1), v = float(z) / (d - 1);
-                    const auto seed = unsigned(p[25]);
-                    const float patch = ground_noise(u * p[31], v * p[31], seed);
-                    const float phase = p[7] + ground_noise(u * 6, v * 6, seed ^ 7369u);
+                    const float patch = ground_noise(u * p[31], v * p[31], seed, wrapped ? unsigned(p[31]) : 0);
+                    const float phase = p[7] + ground_noise(u * 6, v * 6, seed ^ 7369u, wrapped ? 6 : 0);
                     const float thermalPulse = clamp(1 - abs(phase - int(phase) - .5f) * 2);
                     const float hot = clamp((patch - .50f) * 2.85f);
-                    const float inland = clamp(min(min(u, 1 - u), min(v, 1 - v)) * 9);
+                    const float inland = wrapped ? 1 : clamp(min(min(u, 1 - u), min(v, 1 - v)) * 9);
                     heatInput += p[24] * (hot * hot * thermalPulse * inland * 2.3f - heatInput);
                 }
                 localLift += (1 - localLift) * p[12] * .035f * heatInput;
+                if (wrapped) {
+                    const float wetness = .4f + .6f * ground_noise(u * 5, v * 5, seed ^ 19237u, 5);
+                    vapour += max(0, 1 - vapour) * p[8] * wetness * (.35f + heatInput * 1.1f);
+                }
             }
             float pressure = a.forcing, vx = a.phase, vz = a.layerOffset;
             if (open) {
                 const float mean = (left.forcing + right.forcing + near.forcing + far.forcing) * .25f;
-                const float layerStep = 11.f / float(h - 1);
                 const float risingBelow = y < h - 1 ? up.lift * clamp((p[16] - altitude) * 11 + .45f + layerStep) : 0;
                 const float risingAbove = y > 0 ? down.lift * clamp((p[16] - altitude) * 11 + .45f - layerStep) : 0;
                 const float verticalDivergence = (risingAbove - risingBelow) * (1.5f - p[15]);
@@ -150,8 +190,8 @@ void weather_tick() {
                 if (inflow > 0) pressure += (.5f + clamp(inflow) * .26f * supply - pressure) * .10f;
                 vx += (left.forcing - right.forcing) * .15f + (.5f - vx) * .012f;
                 vz += (near.forcing - far.forcing) * .15f + (.5f - vz) * .012f;
-                if (edgeX) vx += (.5f + clamp(p[5] + p[19] * altitude * abs(p[5]), -.85f, .85f) * .45f - vx) * .11f;
-                if (edgeZ) vz += (.5f + clamp(p[6], -.85f, .85f) * .45f - vz) * .11f;
+                if (sides && edgeX) vx += (.5f + clamp(p[5] + p[19] * altitude * abs(p[5]), -.85f, .85f) * .45f - vx) * .11f;
+                if (sides && edgeZ) vz += (.5f + clamp(p[6], -.85f, .85f) * .45f - vz) * .11f;
             }
             for (int j = 0; j < stamps && (!open || edge); ++j) {
                 const Brush b = brushes[j];
@@ -174,14 +214,17 @@ void weather_tick() {
                 } else if (b.kind == 2) localLift += falloff * b.amount;
                 else vapour += falloff * b.amount * (b.kind == 1 ? -1 : 1);
             }
-            vapour = clamp(vapour * .9985f);
-            float cloud = clamp(transport(&Cell::c));
-            float ice = clamp(transport(&Cell::ice));
-            float rain = sky ? clamp(a.rain + wx * (nx.rain - a.rain)
-                + .64f * (down.rain - a.rain)) : 0;
+            auto boundWater = [=](float value) { return wrapped ? max(0, value) : clamp(value); };
+            vapour = boundWater(vapour * (wrapped ? 1.f : .9985f));
+            float cloud = boundWater(wrapped ? moveWater(&Cell::c) : transport(&Cell::c));
+            float ice = boundWater(wrapped ? moveWater(&Cell::ice) : transport(&Cell::ice));
+            float rain = wrapped ? boundWater(moveWater(&Cell::rain, true)) :
+                (sky ? clamp(a.rain + wx * (nx.rain - a.rain) + .64f * (down.rain - a.rain)) : 0);
             const float heatEffect = open ? localLift * .14f - max(0, uy) * .36f * p[27] : 0;
-            const float saturation = sky ? clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
-                - layer * (.19f * p[15] + (open ? p[32] : 0)) + (1 - cap) * .17f + ground * .19f, .09f, 1.0f)
+            const float inversionWarmth = wrapped ? .24f + .08f * p[24] : .17f;
+            const float atmosphereSaturation = clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
+                - layer * (.19f * p[15] + (open ? p[32] : 0)) + (1 - cap) * inversionWarmth + ground * .19f, .09f, 1.f);
+            const float saturation = sky ? (wrapped ? max(atmosphereSaturation, 1.23f - altitude * 9) : atmosphereSaturation)
                 : .68f - p[12] * forcing * .30f;
             const float excess = vapour - saturation;
             const float condensed = max(0, excess) * p[10];
@@ -202,11 +245,12 @@ void weather_tick() {
             vapour += lostCloud + lostIce;
             if (open) localLift += p[27] * .30f * (condensed - lostCloud - lostIce);
             const float precip = sky ? max(0, cloud - (.24f - .15f * p[20])) * p[20] * .18f : 0;
+            const float icePrecip = wrapped ? max(0, ice - .20f) * p[20] * .075f : 0;
             const float rainLoss = min(rain, max(0, saturation - vapour) * .07f);
-            rain = (rain + precip - rainLoss) * (y == h - 1 ? .68f : 1.0f);
-            const float retained = open ? 1 - max(0, -inwardX * ux) * .38f - max(0, -inwardZ * uz) * .38f : 1;
-            next[i] = {clamp((vapour + rainLoss) * retained), clamp((cloud - precip) * (1 - exchange * .8f) * retained),
-                clamp(ice * (1 - exchange * .45f) * retained), clamp(rain * retained),
+            rain = (rain + precip + icePrecip - rainLoss) * (!wrapped && y == h - 1 ? .68f : 1.0f);
+            const float retained = sides ? 1 - max(0, -inwardX * ux) * .38f - max(0, -inwardZ * uz) * .38f : 1;
+            next[i] = {boundWater((vapour + rainLoss) * retained), boundWater((cloud - precip) * (1 - exchange * .8f) * retained),
+                boundWater((ice - icePrecip) * (1 - exchange * .45f) * retained), boundWater(rain * retained),
                 clamp(localLift * retained), clamp(pressure), clamp(vx), clamp(vz)};
         }
     }

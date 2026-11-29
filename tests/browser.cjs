@@ -160,6 +160,7 @@ async function previewCumulus(page) {
 }
 
 async function volume(page) {
+  await page.locator('#world-mode').selectOption('edges');
   await page.locator('#satellite').click();
   await selectScenario(page, 'storm');
   for (const [kind, x, y] of [[0, .40, .65], [0, .55, .59], [2, .45, .67], [2, .57, .63]]) {
@@ -178,6 +179,51 @@ async function volume(page) {
   const report = await page.evaluate(() => cloudFormationTest.stopBenchmark());
   console.log(JSON.stringify({ cpu: cpus()[0]?.model, os: `${platform()} ${osRelease()}`,
     backend: gpuTest ? 'gpu' : 'cpu', browser: await page.evaluate(() => navigator.userAgent), ...report }));
+}
+
+async function checkWrapped(page, parity) {
+  assert.equal(await page.locator('#world-mode').inputValue(), 'wrapped');
+  await page.locator('#section').click();
+  await page.locator('#brush-slice').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#brush-tool').isVisible(), false);
+  assert.equal(await page.locator('#windSpeed').count(), 0);
+  assert.ok(await page.locator('#moisture').isVisible());
+  assert.equal(await page.locator('#moisture').getAttribute('aria-label'), 'Ground evaporation');
+  await selectScenario(page, 'cumulus');
+  await page.locator('#step').click();
+  await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
+  assert.ok(await page.evaluate(async () => {
+    const { dimensions: [w, h, d], fields } = await cloudFormationTest.snapshot({ full: true });
+    for (let z = 0; z < d; z++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const cell = ((z * h + y) * w + x) * 8;
+      if (fields[cell + 4] > 0 && y === h - 1) return true;
+    }
+    return false;
+  }));
+  if (parity) {
+    for (const mode of ['cpu', 'gpu']) {
+      await page.locator('#backend').selectOption(mode);
+      await page.waitForFunction(name => cloudFormationTest.settings().activeBackend === name, mode);
+      await page.locator('#restart').click();
+      await page.evaluate(() => {
+        for (let tick = 0; tick < 60; tick++) document.querySelector('#step').click();
+      });
+      await page.waitForFunction(() => cloudFormationTest.settings().tick === 60);
+      const maxError = await page.evaluate(async currentMode => {
+        const { fields } = await cloudFormationTest.snapshot({ full: true });
+        if (currentMode === 'cpu') { window.wrappedCpu = fields; return 0; }
+        let error = 0;
+        for (let i = 0; i < fields.length; i++) error = Math.max(error, Math.abs(fields[i] - window.wrappedCpu[i]));
+        delete window.wrappedCpu;
+        return error;
+      }, mode);
+      assert.ok(maxError < .001, `Wrapped CPU/GPU parity at tick 60, got ${maxError}`);
+    }
+    await page.locator('#backend').selectOption('cpu');
+  }
+  await page.locator('#world-mode').selectOption('edges');
+  assert.ok(await page.locator('#brush-tool').isVisible());
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 0);
 }
 
 async function rotateVolume(page) {
@@ -428,6 +474,7 @@ async function main() {
       await rotateVolume(page);
       await checkVolumeResolution(page);
     }
+    if (volumeTouch || volumeParity) await checkWrapped(page, volumeParity);
     await (cumulusPreview ? previewCumulus(page) : scenarioPreview ? previewScenarios(page)
       : volumeTouch ? checkBrush(page, true, true) : volumeTest ? volume(page)
       : gpuTest ? gpu(page, volumeParity) : cpu(page));

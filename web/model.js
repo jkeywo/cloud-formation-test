@@ -107,9 +107,24 @@ export const scenarios = {
     moistureHeight: .86, moistureDepth: .035, evaporation: .18, sourceCycle: 10, drying: .007 },
 };
 
-export function scenarioParameters(name, volume) {
+export function scenarioParameters(name, volume, wrapped = false) {
   const recipe = scenarios[name];
   if (!volume) return recipe;
+  if (wrapped) {
+    const waterCycle = {
+      cumulus: { moisture: .0055, lift: 2.45, cap: .52, stability: .24, thermalVariation: 1,
+        thermalScale: 8, temperature: -.05, convectionFeedback: .35, rain: .35, sourceCycle: 9, opacity: 3.1 },
+      stratus: { moisture: .010, lift: .70, cap: .24, stability: .66, thermalVariation: 0,
+        inversionCooling: .22, temperature: -.14, convectionFeedback: .15, rain: .20, sourceCycle: 18, opacity: 2.3 },
+      stratocumulus: { moisture: .0075, lift: 1.54, cap: .32, stability: .48, thermalVariation: .77,
+        thermalScale: 7, inversionCooling: .10, temperature: -.1, convectionFeedback: .35, rain: .18, opacity: 2.7 },
+      storm: { moisture: .017, lift: 3, cap: .86, stability: .15, thermalVariation: .95,
+        thermalScale: 4, temperature: -.14, convectionFeedback: .55, rain: .85, opacity: 2.65 },
+      cirrus: { moisture: .006, lift: 2.15, cap: .91, thermalVariation: .94, thermalScale: 7,
+        freezing: .69, rain: .85, temperature: -.03, convectionFeedback: .32, opacity: 1.1 },
+    };
+    return { ...recipe, ...waterCycle[name] };
+  }
   const boundary = {
     cumulus: { moisture: .0225, upperMoisture: .005, moistureHeight: .15, moistureDepth: .08, drying: .002,
       lift: 2.8, thermalVariation: 1, sourceCycle: 7, windSpeed: 1.05, shear: .04,
@@ -132,7 +147,7 @@ export function scenarioParameters(name, volume) {
   return { ...recipe, windSpeed: Math.max(.72, recipe.windSpeed ?? .72), ...boundary[name] };
 }
 
-export function weatherWorld(dimensions, sky, seed, scenario) {
+export function weatherWorld(dimensions, sky, seed, scenario, wrapped = false) {
   const [w, h, d] = dimensions;
   const state = new Float32Array(w * h * d * 8);
   if (!sky) {
@@ -150,7 +165,7 @@ export function weatherWorld(dimensions, sky, seed, scenario) {
       const patch = smoothNoise(seed, x / w, z / d, 8, true);
       for (let y = 0; y < h; y++) {
         const i = ((z * h + y) * w + x) * 8;
-        state[i] = .22 + .065 * patch + .10 * y / (h - 1);
+        state[i] = wrapped ? .055 + .025 * patch + .08 * y / (h - 1) : .22 + .065 * patch + .10 * y / (h - 1);
         state[i + 5] = state[i + 6] = state[i + 7] = .5;
       }
     }
@@ -194,7 +209,7 @@ export function weatherWorld(dimensions, sky, seed, scenario) {
   return { state, dimensions };
 }
 
-export function weatherTick(p, tick, dimensions, sky, stamps, seed = 1) {
+export function weatherTick(p, tick, dimensions, sky, stamps, seed = 1, wrapped = false) {
   const angle = p.windDirection * Math.PI / 180;
   return Float32Array.of(...dimensions, Number(sky), stamps, p.windSpeed * Math.cos(angle),
     p.windSpeed * Math.sin(angle), (tick / (60 * p.sourceCycle)) % 1, p.moisture, p.mixing,
@@ -203,5 +218,5 @@ export function weatherTick(p, tick, dimensions, sky, stamps, seed = 1) {
     p.rain ?? 0, p.upperMoisture ?? 0, p.moistureHeight ?? .65, p.drying,
     p.thermalVariation ?? 0, (seed ^ (seed >>> 24)) & 0xffffff, p.moistureFalloff ?? .6, p.convectionFeedback ?? 0,
     p.inletVariation ?? 0, p.inletWidth ?? 1, p.inletRipple ?? 0, p.thermalScale ?? 9,
-    p.inversionCooling ?? 0, 0, 0, 0);
+    p.inversionCooling ?? 0, Number(wrapped), 0, 0);
 }

@@ -115,10 +115,10 @@ export function cpuRenderer(canvas) {
       }
       if (world !== previousWorld || tick !== previousTick) {
         for (let i = 0, k = 0; i < packed.length; i += 4, k += 8) {
-          packed[i] = state[k] * 255 + .5;
-          packed[i + 1] = state[k + 1] * 255 + .5;
-          packed[i + 2] = state[k + 2] * 255 + .5;
-          packed[i + 3] = state[k + 3] * 255 + .5;
+          packed[i] = Math.min(1, state[k]) * 255 + .5;
+          packed[i + 1] = Math.min(1, state[k + 1]) * 255 + .5;
+          packed[i + 2] = Math.min(1, state[k + 2]) * 255 + .5;
+          packed[i + 3] = Math.min(1, state[k + 3]) * 255 + .5;
         }
         gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, w, h, d, gl.RGBA, gl.UNSIGNED_BYTE, packed);
         previousWorld = world;
