@@ -9,7 +9,14 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; display: grid; grid-template-columns: 46px minmax(0, 1fr) 296px; min-height: 100dvh; }
+body { margin: 0; display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
+.simulation-panel { display: grid; grid-template-columns: 46px minmax(0, 1fr) 296px; }
+#droplets-panel { grid-template-columns: minmax(0, 1fr) 296px; }
+.simulation-tabs {
+  grid-column: 1 / -1; padding: 8px clamp(12px, 3vw, 42px);
+  background: #111b27; border-bottom: 1px solid var(--line);
+}
+.simulation-tabs button { min-width: 96px; }
 button, select, input { font: inherit; }
 button, select, input[type="number"] {
   color: inherit; background: #1a2736; border: 1px solid #34475c; border-radius: 5px;
@@ -34,11 +41,23 @@ h1 { font-size: clamp(1.35rem, 3vw, 2.25rem); font-weight: 650; letter-spacing: 
 h2 { font-size: .95rem; letter-spacing: .03em; font-weight: 650; margin: 0 0 12px; }
 .segmented { display: flex; gap: 4px; }
 .segmented button { background: transparent; }
-.segmented button[aria-pressed="true"] { background: #24403f; color: #b9f5e7; border-color: #547d77; }
-#viewport {
+.segmented button:is([aria-pressed="true"], [aria-selected="true"]) {
+  background: #24403f; color: #b9f5e7; border-color: #547d77;
+}
+#viewport, #droplets-viewport {
   position: relative; isolation: isolate; overflow: hidden; background: #091323; border-radius: 10px;
   border: 1px solid #314456; width: 100%; height: clamp(290px, 74dvh, 1024px);
 }
+#droplets-viewport { height: clamp(290px, 68dvh, 880px); }
+#droplets-canvas { cursor: default; touch-action: auto; }
+.droplets-view-label, .droplets-key {
+  background: #101d2de8; border: 1px solid #33485c; border-radius: 5px;
+  padding: 7px 9px; font-size: .75rem; color: #d0e2ef; letter-spacing: .05em;
+}
+.droplets-key { position: absolute; bottom: 14px; left: 14px; display: flex; gap: 12px; pointer-events: none; }
+.droplets-key span { display: flex; align-items: center; gap: 5px; }
+.droplets-key i { width: 6px; height: 6px; border-radius: 50%; background: #e7f5ff; }
+.droplets-key span + span i { width: 4px; height: 11px; border-radius: 4px; background: #67d4ff; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 canvas { touch-action: none; cursor: crosshair; }
 canvas.orbit-camera { cursor: grab; }
@@ -62,7 +81,7 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
 .actions, .metrics { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .metrics { gap: 14px; font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .metrics b { color: var(--accent); font-weight: 600; }
-#status { color: #f4c68b; margin: 10px 0 0; min-height: 1.2em; font-size: .875rem; }
+#status, #droplets-status { color: #f4c68b; margin: 10px 0 0; min-height: 1.2em; font-size: .875rem; }
 aside {
   position: sticky; top: 0; align-self: start; height: 100dvh; overflow-y: auto;
   padding: 25px 20px; border-left: 1px solid var(--line); background: #131e2b;
@@ -96,7 +115,8 @@ aside label { font-size: .875rem; }
 .setting-info-content form { display: flex; justify-content: flex-end; margin-top: 16px; }
 .setting-info-content button { touch-action: manipulation; }
 @media (max-width: 760px) {
-  body { grid-template-columns: 38px minmax(0, 1fr) 205px; }
+  .simulation-panel { grid-template-columns: 38px minmax(0, 1fr) 205px; }
+  #droplets-panel { grid-template-columns: minmax(0, 1fr) 205px; }
   main { padding: 16px 10px; }
   aside { padding: 16px 12px; }
   .setting-row { grid-template-columns: 1fr minmax(0, 42%); }
@@ -104,9 +124,11 @@ aside label { font-size: .875rem; }
   .slider output { max-width: 9ch; }
 }
 @media (max-width: 570px) {
-  body { grid-template-columns: 36px minmax(0, 1fr); }
+  .simulation-panel { grid-template-columns: 36px minmax(0, 1fr); }
+  #droplets-panel { grid-template-columns: minmax(0, 1fr); }
   nav { grid-row: 1 / 3; }
   aside { grid-column: 2; position: static; height: auto; border-top: 1px solid var(--line); border-left: 0; }
-  #viewport { height: clamp(250px, 54dvh, 420px); }
+  #droplets-panel aside { grid-column: 1; }
+  #viewport, #droplets-viewport { height: clamp(250px, 54dvh, 420px); }
   .setting-row { grid-template-columns: 1fr minmax(0, min(148px, 50%)); }
 }

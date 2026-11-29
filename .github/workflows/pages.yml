@@ -36,6 +36,7 @@ jobs:
           python3 tools/build.py --test
           node tests/wasm.js build/cloud-scalar.wasm
       - run: npm ci
+      - run: npm run test:droplets
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - run: node tests/browser.cjs --volume-touch

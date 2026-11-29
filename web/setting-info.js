@@ -5,6 +5,8 @@ const inversion = ['National Weather Service · Temperature Inversions', 'https:
 const surfaceHeating = ['NASA · Climate and Earth’s Energy Budget', 'https://science.nasa.gov/earth/earth-observatory/climate-and-earths-energy-budget/'];
 const heatingPatches = ['NOAA Research Library · Surface Heating and Shallow Cumulus', 'https://repository.library.noaa.gov/view/noaa/71503'];
 const parcelAscent = ['NOAA · Atmospheric Stability and Parcel Ascent', 'https://www.noaa.gov/jetstream/upperair/severe-weather'];
+const warmRain = ['NOAA · Precipitation', 'https://www.noaa.gov/jetstream/atmosphere/precipitation'];
+const relativeHumidity = ['National Weather Service · Humidity', 'https://www.weather.gov/lmk/humidity'];
 
 const details = {
   lift: [
@@ -156,6 +158,71 @@ const details = {
     'Water vapour is an invisible gas. Cloud droplets and ice crystals are condensed water. Meteorologists use different satellite bands to study moisture and clouds.',
     'Chooses which simulated field to display. Cloud water shows the condensed cloud, including ice. Vapour shows the moisture field.',
     ['NOAA NESDIS · How to Use Satellite Maps', 'https://www.nesdis.noaa.gov/imagery/interactive-maps/how-use-the-interactive-satellite-maps'],
+  ],
+  'droplets-backend': [
+    'A compute backend determines where the simulation runs its calculations.',
+    'WebGPU and the JavaScript CPU backend apply the same rules to the same grid. The lab falls back to CPU if WebGPU is unavailable.',
+    ['W3C · WebGPU Specification', 'https://www.w3.org/TR/webgpu/'],
+  ],
+  'droplets-size': [
+    'A model grid divides space into cells so the model can track changes at each location.',
+    'Sets the number of cells in the vertical slice. Each cell can hold one liquid droplet. Changing resolution restarts the simulation.',
+    ['ECMWF · Grid Point Resolution', 'https://confluence.ecmwf.int/spaces/FUG/pages/673550363/Section+2A.1.1.1+Grid+point+resolution'],
+  ],
+  'droplets-seed': [
+    'A seed lets a numerical experiment reproduce the same pattern of variation.',
+    'Sets the cloud environment, initial droplets, and sequence of collision and activation draws. Changing it restarts the simulation.',
+    ['Cloud Formation Lab · Cloud Droplets', 'https://github.com/jkeywo/cloud-formation-test#cloud-droplets'],
+  ],
+  'droplets-scenario': [
+    'A warm cloud can hold small droplets aloft, produce rain, or produce virga that evaporates before reaching the surface.',
+    'Load scenario applies a set of slider values and restarts the slice. The droplet rules are shared by all scenarios.',
+    ['National Weather Service · Virga', 'https://forecast.weather.gov/glossary.php?word=virga'],
+  ],
+  'droplets-humidity': [
+    'When relative humidity exceeds 100%, air is supersaturated and liquid droplets can grow by condensation.',
+    'Sets the relative humidity of the air supplied to the cloud core. The model allows strong supersaturation so growth is visible over a short run.',
+    relativeHumidity,
+  ],
+  'droplets-subcloud': [
+    'Falling droplets evaporate more readily in drier air below the base of a cloud.',
+    'Sets the relative humidity of the surrounding air, including below the cloud. Lower it to see whether rain evaporates before draining.',
+    relativeHumidity,
+  ],
+  'droplets-updraft': [
+    'An updraft can carry small cloud droplets upward. Larger drops fall faster and can overcome it.',
+    'Sets the strength of upward motion in the cloud on a model scale.',
+    warmRain,
+  ],
+  'droplets-turbulence': [
+    'Turbulent eddies stir air and help bring droplets together.',
+    'Higher values move droplets sideways more often, giving them more opportunities to collide with neighbours.',
+    ['NOAA Research Library · Cloud and Precipitation Microphysics', 'https://repository.library.noaa.gov/view/noaa/54146'],
+  ],
+  'droplets-nuclei': [
+    'Cloud droplets first form on tiny suspended particles called cloud condensation nuclei.',
+    'Sets the initial seed droplet density and how often new droplets can activate in supersaturated cells.',
+    cloudFormation,
+  ],
+  'droplets-condensation': [
+    'Condensation transfers water from vapour to liquid droplets in supersaturated air.',
+    'Sets how quickly droplets take up excess vapour. The rate is a relative model value.',
+    cloudFormation,
+  ],
+  'droplets-evaporation': [
+    'In undersaturated air, liquid droplets lose water back to vapour.',
+    'Sets how quickly a droplet shrinks in dry air. The vapour it releases stays in the cell.',
+    relativeHumidity,
+  ],
+  'droplets-coalescence': [
+    'Colliding droplets sometimes stick together to form a larger drop. This is the main route to rain in warm clouds.',
+    'Sets the chance that two droplets merge on contact. The larger drop carries the combined water mass.',
+    warmRain,
+  ],
+  'droplets-supply': [
+    'Clouds exchange air and water vapour with their surroundings as air flows through them.',
+    'Sets how quickly the slice exchanges vapour with its prescribed environment. Zero closes this exchange.',
+    cloudFormation,
   ],
 };
 

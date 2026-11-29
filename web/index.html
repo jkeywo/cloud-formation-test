@@ -7,9 +7,14 @@
   <title>Cloud Formation Lab</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./@ASSETS@/style.css">
-  <script type="module" src="./@ASSETS@/app.js"></script>
+  <script type="module" src="./@ASSETS@/tabs.js"></script>
 </head>
 <body>
+  <div class="simulation-tabs segmented" role="tablist" aria-label="Simulations">
+    <button id="clouds-tab" type="button" role="tab" aria-controls="clouds-panel" aria-selected="true">Clouds</button>
+    <button id="droplets-tab" type="button" role="tab" aria-controls="droplets-panel" aria-selected="false" tabindex="-1">Droplets</button>
+  </div>
+  <div id="clouds-panel" class="simulation-panel" role="tabpanel" aria-labelledby="clouds-tab">
   <nav id="slots" aria-label="Saved presets"></nav>
   <main>
     <header>
@@ -82,6 +87,62 @@
     <div id="controls"></div>
     <button id="reset">Reset preset</button>
   </aside>
+  </div>
+  <div id="droplets-panel" class="simulation-panel" role="tabpanel" aria-labelledby="droplets-tab" hidden>
+    <main>
+      <header>
+        <h1>Cloud Droplets</h1>
+        <div class="segmented" aria-label="Droplet view">
+          <button id="droplets-liquid" aria-pressed="true">Droplets</button>
+          <button id="droplets-vapour" aria-pressed="false">Vapour overlay</button>
+        </div>
+      </header>
+      <div id="droplets-viewport">
+        <canvas id="droplets-canvas" aria-label="Vertical slice of cloud droplets and falling rain"></canvas>
+        <div class="viewport-top"><span class="droplets-view-label">VERTICAL SLICE</span></div>
+        <div class="droplets-key"><span><i></i>Cloud droplet</span><span><i></i>Rain-sized drop</span></div>
+      </div>
+      <footer>
+        <div class="actions">
+          <button id="droplets-pause" disabled>Pause</button>
+          <button id="droplets-step" disabled>Step</button>
+          <button id="droplets-restart" disabled>Restart</button>
+        </div>
+        <div class="metrics">
+          <span><b id="droplets-count">—</b> droplets</span>
+          <span><b id="droplets-rain">—</b> rain mass drained</span>
+          <span>Tick <b id="droplets-tick">—</b></span>
+        </div>
+      </footer>
+      <p id="droplets-status" role="status"></p>
+    </main>
+    <aside aria-label="Droplet simulation settings">
+      <h2>Simulation</h2>
+      <div class="setup">
+        <div class="setting-row">
+          <div class="setting-title"><label for="droplets-backend" data-droplet-info>Backend</label></div>
+          <select id="droplets-backend" disabled><option value="gpu">GPU · WebGPU</option><option value="cpu">CPU · JavaScript</option></select>
+        </div>
+        <div class="setting-row">
+          <div class="setting-title"><label for="droplets-size" data-droplet-info>Resolution</label></div>
+          <select id="droplets-size"></select>
+        </div>
+        <div class="setting-row">
+          <div class="setting-title"><label for="droplets-seed" data-droplet-info>Seed</label></div>
+          <input id="droplets-seed" type="number" min="0" max="4294967295" step="1">
+        </div>
+      </div>
+      <section class="control-group setup" aria-label="Droplet scenarios">
+        <h2>Droplet scenario</h2>
+        <div class="setting-row">
+          <div class="setting-title"><label for="droplets-scenario" data-droplet-info>Conditions</label></div>
+          <select id="droplets-scenario"></select>
+        </div>
+        <button id="droplets-load" disabled>Load scenario</button>
+      </section>
+      <div id="droplets-controls"></div>
+    </aside>
+  </div>
   <dialog id="setting-info" aria-labelledby="setting-info-title" aria-describedby="setting-info-physical setting-info-model">
     <div class="setting-info-content">
       <h2 id="setting-info-title"></h2>

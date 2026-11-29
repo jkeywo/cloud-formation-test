@@ -195,7 +195,7 @@ async function checkSettingInfo(page) {
   await page.locator('#section').click();
   const before = await snapshot(page);
   const settings = await page.evaluate(() => cloudFormationTest.settings().parameters);
-  const controls = await page.locator('input, select').evaluateAll(inputs => inputs.map(input => ({
+  const controls = await page.locator('#clouds-panel input, #clouds-panel select').evaluateAll(inputs => inputs.map(input => ({
     id: input.id,
     title: input.getAttribute('aria-label') ?? input.labels[0]?.textContent,
     hasHelp: input.labels[0]?.nextElementSibling?.classList.contains('setting-info-button'),
@@ -348,6 +348,72 @@ async function gpu(page) {
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().activeBackend), 'cpu');
 }
 
+async function checkDroplets(page, withGpu) {
+  if (!withGpu) await page.evaluate(() => Object.defineProperty(navigator, 'gpu', { value: undefined }));
+  const cloudTick = await page.evaluate(() => cloudFormationTest.settings().tick);
+  const tab = page.getByRole('tab', { name: 'Droplets' });
+  await tab.click();
+  await page.locator('#droplets-pause:enabled').click();
+  assert.equal(await tab.getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('#clouds-panel').isVisible(), false);
+  assert.equal(await page.locator('#droplets-backend').inputValue(), withGpu ? 'gpu' : 'cpu',
+    await page.locator('#droplets-status').textContent());
+  if (!withGpu) await page.locator('#droplets-status').filter({ hasText: 'Using CPU' }).waitFor();
+  await page.locator('#droplets-size').selectOption('64');
+  assert.equal(await page.locator('#droplets-tick').textContent(), '0');
+  assert.ok(Number(await page.locator('#droplets-count').textContent()) > 0);
+  assert.deepEqual(await page.evaluate(() => {
+    const { width, height } = dropletFormationTest.snapshot();
+    return [width, height];
+  }), [64, 40]);
+
+  const advance = async () => {
+    for (let i = 0; i < 18; i++) await page.locator('#droplets-step').click();
+    await page.waitForFunction(() => dropletFormationTest.snapshot().tick === 18);
+  };
+  if (withGpu) {
+    await advance();
+    await page.evaluate(() => { window.dropletGpuState = dropletFormationTest.snapshot().state; });
+    await page.locator('#droplets-backend').selectOption('cpu');
+    assert.equal(await page.locator('#droplets-tick').textContent(), '18');
+    await page.locator('#droplets-restart').click();
+    await advance();
+    assert.equal(await page.evaluate(() => dropletFormationTest.snapshot().state.findIndex(
+      (value, i) => value !== window.dropletGpuState[i])), -1, 'Droplet CPU and GPU grid states match exactly');
+    await page.locator('#droplets-backend').selectOption('gpu');
+    await page.locator('#droplets-restart:enabled').waitFor();
+    await page.evaluate(() => window.testGpuDevice.destroy());
+    await page.locator('#droplets-status').filter({ hasText: 'WebGPU device was lost' }).waitFor();
+    assert.equal(await page.locator('#droplets-backend').inputValue(), 'cpu');
+    assert.equal(await page.locator('#droplets-tick').textContent(), '18');
+  } else {
+    await page.locator('#droplets-scenario').selectOption('virga');
+    await page.locator('#droplets-load').click();
+    assert.equal(await page.locator('#droplets-subcloud').inputValue(), '30');
+    await page.locator('#droplets-subcloud').fill('44');
+    await page.getByRole('button', { name: 'About Below-cloud humidity' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Below-cloud humidity' });
+    assert.match(await dialog.getByRole('link').getAttribute('href'), /^https:\/\//);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await page.locator('#droplets-vapour').click();
+    await page.locator('#droplets-step').click();
+    await page.waitForFunction(() => dropletFormationTest.snapshot().tick === 1);
+    await page.getByRole('tab', { name: 'Clouds' }).click();
+    assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), cloudTick);
+    await page.getByRole('tab', { name: 'Clouds' }).focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await tab.getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('#droplets-tick').textContent(), '1');
+    assert.equal(await page.locator('#droplets-subcloud').inputValue(), '44');
+    await page.locator('#droplets-viewport').screenshot({ path: 'artifacts/droplets.png' });
+    await page.reload();
+    await page.locator('#droplets-pause:enabled').waitFor();
+    assert.equal(await tab.getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('#droplets-subcloud').inputValue(), '44');
+    assert.equal(await page.evaluate(() => typeof cloudFormationTest), 'undefined');
+  }
+}
+
 async function volume(page) {
   await selectScenario(page, 'storm');
   await page.locator('#pause').click();
@@ -430,18 +496,23 @@ async function main() {
       assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
       await dialog.getByRole('button', { name: 'Close' }).tap();
       await dialog.waitFor({ state: 'hidden' });
+      await popupPage.getByRole('tab', { name: 'Droplets' }).tap();
+      await popupPage.locator('#droplets-pause:enabled').waitFor();
+      assert.ok(await popupPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await popupPage.screenshot({ path: 'artifacts/droplets-mobile.png', fullPage: true });
       await popupPage.close();
     } else {
       await (cumulusPreview ? previewCumulus(page) : scenarioPreview ? previewScenarios(page)
         : volumeTest ? volume(page) : gpuTest ? gpu(page) : cpu(page, browser, url));
+      if (!cumulusPreview && !scenarioPreview && !volumeTest) await checkDroplets(page, gpuTest);
     }
     const release = await (await fetch(new URL('release.json', url))).json();
     assert.ok(assets.length > 3 && assets.every(asset => asset.startsWith(`${url}assets/${release.release}/`)));
     assert.deepEqual(errors, []);
     if (!volumeTest && !scenarioPreview && !cumulusPreview) {
       console.log(volumeTouch ? 'Touch rotation and volume views passed.'
-        : gpuTest ? 'WebGPU and CPU parity, resolution and fallback passed.'
-        : 'Browser views, presets, setting popups, saved settings, resolution and fallback passed.');
+        : gpuTest ? 'Cloud and droplet WebGPU/CPU parity, resolution and fallback passed.'
+        : 'Browser tabs, views, presets, setting popups, saved settings, resolution and fallback passed.');
     }
   } finally {
     await browser.close();

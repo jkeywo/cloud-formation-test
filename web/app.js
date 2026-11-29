@@ -282,7 +282,10 @@ document.addEventListener('visibilitychange', () => {
 
 function animate(time) {
   requestAnimationFrame(animate);
-  if (!ready || document.hidden) return;
+  if (!ready || document.hidden || document.body.dataset.simulation !== 'clouds') {
+    lastTime = undefined;
+    return;
+  }
   const elapsed = lastTime === undefined ? 0 : time - lastTime;
   lastTime = time;
   if (!paused) debt = Math.min(stepTime * 4, debt + elapsed);

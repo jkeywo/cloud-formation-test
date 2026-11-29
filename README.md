@@ -55,6 +55,14 @@ Cloud forms wherever the local vapour content exceeds the saturation threshold f
 
 Heating patches and surface wetness evolve by blending seeded noise fields over simulation time. Wrapped surface noise stays continuous across both horizontal seams. Rendered cloud texture also moves with the simulation clock and freezes when paused.
 
+## Cloud Droplets
+
+Open the **Droplets** tab to explore warm-cloud microphysics in a vertical slice. Each occupied grid cell contains one droplet with its own liquid mass. Local rules grow or evaporate droplets according to relative humidity, move them through updrafts and turbulence, and merge them on contact. Larger drops settle faster. Drops crossing the bottom drain, and the sides wrap. This model uses illustrative grid and time scales and does not simulate ice. [NOAA · Precipitation](https://www.noaa.gov/jetstream/atmosphere/precipitation)
+
+- **Warm rain**, **Suspended cloud**, and **Virga** apply different humidity, airflow and droplet settings. **Vapour overlay** shows local relative humidity, with supersaturation in green. The rain counter reports cumulative liquid mass drained in model units.
+- **Pause**, **Step**, **Restart**, **Resolution**, and **Seed** work independently of the Clouds tab. Switching tabs holds the inactive simulation at its current state.
+- WebGPU runs the cell updates on the GPU with a JavaScript CPU fallback. Both backends use the same integer rules and a shared display. Switching backends carries over the most recent completed step.
+
 ## Tests and diagnostics
 
 ```sh
@@ -63,6 +71,7 @@ cmake --build build/native --config Release
 ctest --test-dir build/native -C Release --output-on-failure
 npm ci
 npx playwright install chromium
+npm run test:droplets
 npm run test:browser
 npm run test:gpu
 ```
