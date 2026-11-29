@@ -87,6 +87,13 @@ canvas.orbit-dragging { cursor: grabbing; }
 #legend { position: absolute; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 8px; letter-spacing: .02em; }
 #legend i { width: 65px; height: 6px; border-radius: 8px; background: linear-gradient(90deg, #172b42, #eef8ff); }
 #legend[data-vapour="true"] i { background: linear-gradient(90deg, #172b42, #6af7cc); }
+#legend[data-vapour="true"] + .precip-key { display: none; }
+.precip-key { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 9px; pointer-events: none;
+  padding: 7px 8px; border-radius: 5px; background: #101d2de8; font-size: .75rem; }
+.precip-key span:nth-child(1) { color: #7bcdff; }
+.precip-key span:nth-child(2) { color: #eff4ff; }
+.precip-key span:nth-child(3) { color: #d7b2ff; }
+@media (max-width: 360px) { .precip-key { bottom: 48px; } }
 footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
 .actions, .metrics { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .metrics { gap: 14px; font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }

@@ -1,4 +1,4 @@
-import { cleanParameters, independentSettings, scenarios, weatherTick, weatherWorld } from './model.js';
+import { cleanParameters, independentSettings, scenarios, weatherCellStride, weatherTick, weatherWorld } from './model.js';
 import { cpuRenderer, loadCpu } from './cpu.js';
 import { orbitCamera } from './orbit.js';
 import { buildWeatherControls } from './controls.js';
@@ -21,7 +21,7 @@ function loadSettings() {
     preferredBackend: raw?.preferredBackend === 'cpu' ? 'cpu' : 'gpu',
     volumeSize: volumeHeights.has(raw?.volumeSize) ? raw.volumeSize : 64,
     seed: validSeed(raw?.seed) ? raw.seed : 1,
-    field: raw?.field === 'vapour' ? 'vapour' : 'cloud',
+    field: ['vapour', 'precipitation'].includes(raw?.field) ? raw.field : 'cloud',
     dynamicLighting: raw?.dynamicLighting === true,
     sunAngle: Number.isFinite(raw?.sunAngle) ? Math.min(180, Math.max(0, Math.round(raw.sunAngle))) : 28,
     slot: Number.isInteger(raw?.slot) && raw.slot >= 0 && raw.slot < 6 ? raw.slot : 0,
@@ -67,14 +67,14 @@ function cellCount(dimensions) {
 
 function cpuState(current) {
   const pointer = wasm.weather_state();
-  return new Float32Array(wasm.memory.buffer, pointer, cellCount(current.dimensions) * 8);
+  return new Float32Array(wasm.memory.buffer, pointer, cellCount(current.dimensions) * weatherCellStride);
 }
 
 function cpuUpload(dimensions) {
   const count = cellCount(dimensions);
   const pointer = wasm.weather_upload_state(count);
   if (!pointer) throw new Error('This device could not allocate memory for the selected resolution.');
-  return new Float32Array(wasm.memory.buffer, pointer, count * 8);
+  return new Float32Array(wasm.memory.buffer, pointer, count * weatherCellStride);
 }
 
 function world() {
@@ -82,7 +82,7 @@ function world() {
     const size = settings.volumeSize;
     const dimensions = [size, volumeHeights.get(size), size];
     const destination = backend === 'cpu' ? cpuUpload(dimensions) : undefined;
-    const initial = weatherWorld(dimensions, settings.seed, preset(), destination);
+    const initial = weatherWorld(dimensions, settings.seed, preset(), destination, destination ? weatherCellStride : 8);
     const current = { tick: 0, forcingCycles: 0, dimensions };
     if (destination) wasm.weather_prepare_wrapped(...dimensions);
     else current.gpu = gpu.world(initial);
@@ -98,7 +98,8 @@ function syncView() {
   element('inspect-slice').hidden = !orbit;
   element('reset-camera').hidden = !orbit;
   element('slice-label').hidden = !section;
-  element('lighting-controls').hidden = !orbit || settings.field === 'vapour';
+  element('lighting-controls').hidden = !orbit || settings.field !== 'cloud';
+  element('rainbow-view').hidden = !orbit || !settings.dynamicLighting || settings.field !== 'cloud';
   const depth = sectionDepth.value + '%';
   element('slice-title').textContent = 'Depth ' + depth;
   sectionDepth.setAttribute('aria-valuetext', depth);
@@ -230,6 +231,7 @@ for (const view of displayViews) {
 sectionDepth.oninput = syncView;
 element('inspect-slice').onclick = () => element('section').click();
 element('reset-camera').onclick = () => camera.reset();
+element('rainbow-view').onclick = () => camera.faceRainbow(settings.sunAngle);
 lightingToggle.onchange = () => {
   settings.dynamicLighting = lightingToggle.checked;
   save();
@@ -343,10 +345,11 @@ function draw(count) {
   const section = view === 'section';
   const slice = section ? Math.min(depth - 1, Math.floor(sectionDepth.valueAsNumber / 100 * depth)) : 0;
   const vapour = settings.field === 'vapour';
+  const precipitationOnly = settings.field === 'precipitation';
   const time = (current.tick + count) / 60;
   const pose = view === 'orbit' ? camera.parameters(pixelWidth, pixelHeight, p.opacity, vapour, width, time,
-    settings.dynamicLighting && !vapour ? settings.sunAngle : undefined) : null;
-  const display = { opacity: p.opacity, vapour, section, slice, camera: pose, time };
+    settings.dynamicLighting && settings.field === 'cloud' ? settings.sunAngle : undefined, precipitationOnly) : null;
+  const display = { opacity: p.opacity, vapour, precipitationOnly, section, slice, camera: pose, time };
   const sample = benchmark;
   const completed = () => {
     frameCount++;
@@ -368,13 +371,18 @@ function draw(count) {
     }
     const renderStart = sample ? performance.now() : 0;
     if (pose) {
-      renderCpu.orbit(() => new Uint8Array(wasm.memory.buffer, wasm.weather_rgba(width, height, depth),
-        width * height * depth * 4), current, current.tick + count, pose);
+      const bytes = width * height * depth * 4;
+      renderCpu.orbit(() => new Uint8Array(wasm.memory.buffer, wasm.weather_rgba(width, height, depth), bytes),
+        current, current.tick + count, pose,
+        () => new Uint8Array(wasm.memory.buffer, wasm.weather_frozen_rgba(width, height, depth), bytes));
     } else {
       const rows = section ? height : depth;
       const projection = wasm.weather_projection(width, height, depth, Number(section), slice);
       renderCpu.plane(new Float32Array(wasm.memory.buffer, projection, width * rows * 4),
-        width, rows, display.opacity, display.vapour, section, time);
+        width, rows, display.opacity, display.vapour, section, time,
+        () => new Float32Array(wasm.memory.buffer,
+          wasm.weather_frozen_projection(width, height, depth, Number(section), slice), width * rows * 2),
+        precipitationOnly);
     }
     if (sample) {
       sample.cpu.frames++;
@@ -412,10 +420,11 @@ window.cloudFormationTest = {
     const metadata = { view: settings.view, backend, size: dimensions[0], seed: settings.seed, tick, dimensions };
     const fields = current.gpu ? await current.gpu.snapshot() : cpuState(current).slice();
     if (full) return { ...metadata, fields };
-    const state = new Float32Array(fields.length / 4);
+    const state = new Float32Array(fields.length / weatherCellStride * 2);
     for (let i = 0; i < state.length; i += 2) {
-      state[i] = fields[i * 4];
-      state[i + 1] = Math.min(1, fields[i * 4 + 1] + fields[i * 4 + 2]);
+      const offset = i / 2 * weatherCellStride;
+      state[i] = fields[offset];
+      state[i + 1] = Math.min(1, fields[offset + 1] + fields[offset + 2]);
     }
     return { ...metadata, state };
   },

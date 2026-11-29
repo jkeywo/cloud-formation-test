@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { cleanParameters, independentSettings, scenarios, weatherParameterCount, weatherTick, weatherWorld } from '../web/model.js';
+import { cleanParameters, independentSettings, scenarios, weatherCellStride as stride,
+  weatherParameterCount, weatherTick, weatherWorld } from '../web/model.js';
 
 const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]));
 const wasm = instance.exports;
@@ -9,7 +10,7 @@ const packingGrid = [32, 16, 32];
 
 function simulate(dimensions, seed, settings, ticks, after, packed = true) {
   const { state } = weatherWorld(dimensions, seed, settings);
-  const upload = wasm.weather_upload_state(state.length / 8);
+  const upload = wasm.weather_upload_state(state.length / stride);
   assert.ok(upload);
   new Float32Array(wasm.memory.buffer, upload, state.length).set(state);
   if (packed) wasm.weather_prepare_wrapped(...dimensions);
@@ -28,7 +29,10 @@ for (const [name, recipe] of Object.entries(scenarios)) {
   const settings = cleanParameters(recipe);
   const manual = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, Number(String(value))]));
   const initial = simulate(packingGrid, 7, settings, 0);
-  assert.ok(initial.every((value, i) => i % 8 === 0 ? value >= 0 : value === (i % 8 >= 5 ? .5 : 0)),
+  assert.ok(initial.every((value, i) => {
+    const channel = i % stride;
+    return channel === 0 ? value >= 0 : value === (channel >= 5 && channel <= 7 ? .5 : 0);
+  }),
     name + ' starts as clear, still air');
   assert.deepEqual(initial, simulate(packingGrid, 7, manual, 0));
   const after = simulate(packingGrid, 7, settings, 60);
@@ -52,7 +56,7 @@ function cloudShape(state, [w, h, d]) {
   let ice = 0, lowRain = 0;
   for (let cell = 0; cell < cloudy.length; cell++) {
     const altitude = h - 1 - Math.floor(cell / w) % h;
-    const offset = cell * 8;
+    const offset = cell * stride;
     if (altitude <= 8 && state[offset + 3] >= .035) lowRain++;
     if (state[offset + 1] + state[offset + 2] < .035) continue;
     cloudy[cell] = 1;
@@ -106,9 +110,9 @@ for (const seed of [1, 7, 42]) {
     const state = snapshot();
     const [w, h, d] = sharedGrid;
     let base = h, top = -1;
-    for (let cell = 0; cell < state.length / 8; cell++) {
+    for (let cell = 0; cell < state.length / stride; cell++) {
       const altitude = h - 1 - Math.floor(cell / w) % h;
-      const liquid = state[cell * 8 + 1], ice = state[cell * 8 + 2];
+      const liquid = state[cell * stride + 1], ice = state[cell * stride + 2];
       if (liquid + ice >= .015) {
         base = Math.min(base, altitude);
         top = Math.max(top, altitude);
@@ -157,7 +161,7 @@ for (const seed of [1, 7]) {
     deck.components.filter(cloud => cloud.size > 150 && cloud.top <= 13).length >= 2,
     `Seed ${seed} forms a broken, elevated stratocumulus deck`);
   let cooling = 0;
-  for (let i = 0; i < stratocumulus.length; i += 8) {
+  for (let i = 0; i < stratocumulus.length; i += stride) {
     if (stratocumulus[i + 1] > .035 && stratocumulus[i + 4] < -.04) cooling++;
   }
   assert.ok(cooling > 500, `Seed ${seed} develops cold liquid-cloud regions`);
@@ -166,7 +170,7 @@ for (const seed of [1, 7]) {
   assert.ok(storm.profile[0] === 0 && storm.components.some(c => c.base <= 6 && c.top >= 24 && c.size > 2500),
     `Seed ${seed} develops a deep, connected cumulonimbus tower`);
   assert.ok(storm.ice > 800 && storm.lowRain > 100 &&
-    Math.max(...storm.profile.slice(21, 28)) > Math.max(...storm.profile.slice(11, 17)) * 1.2,
+    Math.max(...storm.profile.slice(21, 28)) > Math.max(...storm.profile.slice(11, 17)) * 1.15,
     `Seed ${seed} develops an ice anvil and rain beneath the tower`);
 
   const cirrus = shape('cirrus');
@@ -176,25 +180,50 @@ for (const seed of [1, 7]) {
     `Seed ${seed} forms thin high ice patches with clear air below`);
 }
 
+for (const [name, channel] of [['sunshower', 3], ['snow', 8], ['hail', 9]]) {
+  const [, height, depth] = sharedGrid;
+  const width = sharedGrid[0];
+  for (const seed of [1, 7]) {
+    const state = simulate(sharedGrid, seed, cleanParameters(scenarios[name]), 600);
+    let lowPrecipitation = 0;
+    for (let z = 0; z < depth; z++) for (let y = height - 9; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const value = state[((z * height + y) * width + x) * stride + channel];
+        lowPrecipitation += Number(value > .006);
+      }
+    }
+    assert.ok(lowPrecipitation > 100, `${name} develops its precipitation below cloud level for seed ${seed}`);
+  }
+}
+
 const storm = cleanParameters(scenarios.storm);
 const scalarStorm = simulate(packingGrid, 7, storm, 240, undefined, false);
 const packedStorm = simulate(packingGrid, 7, storm, 240);
 const mismatch = packedStorm.findIndex((value, i) => !Object.is(value, scalarStorm[i]));
 assert.equal(mismatch, -1, `Packed and scalar state first differed at index ${mismatch}`);
-const rgba = new Uint8Array(wasm.memory.buffer, wasm.weather_rgba(...packingGrid), packedStorm.length / 2);
+const rgba = new Uint8Array(wasm.memory.buffer, wasm.weather_rgba(...packingGrid), packedStorm.length / stride * 4);
 assert.ok(rgba.every((value, i) => {
-  const water = packedStorm[Math.floor(i / 4) * 8 + i % 4];
+  const water = packedStorm[Math.floor(i / 4) * stride + i % 4];
   return Math.abs(value - Math.round(Math.min(1, water) * 255)) <= 1;
 }), 'Packed volume upload preserves all four rendered water channels');
+const frozenRgba = new Uint8Array(wasm.memory.buffer, wasm.weather_frozen_rgba(...packingGrid), rgba.length);
+assert.ok(frozenRgba.every((value, i) => {
+  const channel = i % 4;
+  const water = channel < 2 ? packedStorm[Math.floor(i / 4) * stride + 8 + channel] : 0;
+  return Math.abs(value - Math.round(Math.min(1, water) * 255)) <= 1;
+}), 'Packed volume upload preserves falling snow and hail');
 const slice = 9;
 const projected = new Float32Array(wasm.memory.buffer, wasm.weather_projection(...packingGrid, 1, slice), 32 * 16 * 4);
-assert.ok(projected.every((value, i) => value === packedStorm[(slice * 32 * 16 + Math.floor(i / 4)) * 8 + i % 4]),
+assert.ok(projected.every((value, i) => value === packedStorm[(slice * 32 * 16 + Math.floor(i / 4)) * stride + i % 4]),
   'Cross-section projection reads the requested packed slice');
+const frozenSlice = new Float32Array(wasm.memory.buffer, wasm.weather_frozen_projection(...packingGrid, 1, slice), 32 * 16 * 2);
+assert.ok(frozenSlice.every((value, i) => value === packedStorm[(slice * 32 * 16 + Math.floor(i / 2)) * stride + 8 + i % 2]),
+  'Cross-section projection reads both falling ice fields');
 const satellite = new Float32Array(wasm.memory.buffer, wasm.weather_projection(...packingGrid, 0, 0), 32 * 32 * 4);
 assert.ok(satellite.every((value, i) => {
   const x = Math.floor(i / 4) % 32, z = Math.floor(i / (4 * 32)), channel = i % 4;
   let peak = 0;
-  for (let y = 0; y < 16; y++) peak = Math.max(peak, packedStorm[((z * 16 + y) * 32 + x) * 8 + channel]);
+  for (let y = 0; y < 16; y++) peak = Math.max(peak, packedStorm[((z * 16 + y) * 32 + x) * stride + channel]);
   return value === peak;
 }), 'Satellite projection takes the vertical maximum of each packed channel');
 

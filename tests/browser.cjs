@@ -61,10 +61,10 @@ async function checkVolumeResolution(page) {
     assert.deepEqual(await page.evaluate(async () => {
       const { dimensions, fields } = await cloudFormationTest.snapshot({ full: true });
       const [columns, levels] = dimensions;
-      const ground = fields.subarray((levels - 1) * columns * 8, levels * columns * 8);
+      const ground = fields.subarray((levels - 1) * columns * 10, levels * columns * 10);
       return { dimensions, length: fields.length, valid: fields.every(Number.isFinite),
-        heated: ground.some((value, index) => index % 8 === 4 && value > 0) };
-    }), { dimensions: [width, height, width], length: width * height * width * 8, valid: true, heated: true });
+        heated: ground.some((value, index) => index % 10 === 4 && value > 0) };
+    }), { dimensions: [width, height, width], length: width * height * width * 10, valid: true, heated: true });
   }
 }
 
@@ -161,6 +161,9 @@ async function checkViews(page, canvasId) {
   await page.locator('#orbit').click();
   assert.deepEqual(await snapshot(page), state, 'Views share one atmosphere');
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 1);
+  await page.locator('#field').selectOption('precipitation');
+  assert.equal(await page.locator('.precip-key').isVisible(), true);
+  assert.deepEqual(await snapshot(page), state, 'The precipitation display uses the same atmosphere');
   await page.locator('#field').selectOption('cloud');
 }
 
@@ -224,6 +227,46 @@ async function checkLightingOcclusion(page) {
   });
   assert.ok(groundLight - groundShadow > 6, `Clouds darken the ground beneath them (${groundLight}, ${groundShadow})`);
   assert.ok(clearAir - shadowedAir > 5, `Cloud shadows reduce scattered light in otherwise clear air (${clearAir}, ${shadowedAir})`);
+}
+
+async function checkPrecipitationRendering(page) {
+  const [rain, snow, hail, bow, wrongAngle, dryAngle, iceAngle] = await page.evaluate(async () => {
+    const assets = document.querySelector('script[type="module"]').src;
+    const [{ cpuRenderer }, { orbitCamera }] = await Promise.all([
+      import(new URL('cpu.js', assets)),
+      import(new URL('orbit.js', assets)),
+    ]);
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 96;
+    const renderer = cpuRenderer(canvas);
+    const camera = orbitCamera({}, () => true, () => {});
+    const gl = canvas.getContext('webgl2');
+    const dimensions = [32, 16, 32];
+    const empty = new Uint8Array(32 * 16 * 32 * 4);
+    const fill = lane => {
+      const data = empty.slice();
+      for (let i = lane; i < data.length; i += 4) data[i] = 39;
+      return data;
+    };
+    const water = fill(3), snowWater = fill(0), hailWater = fill(1);
+    const read = (liquid, frozen, sunAngle) => {
+      const pose = camera.parameters(128, 96, 2.25, false, 32, 0, sunAngle);
+      renderer.orbit(() => liquid, { dimensions }, 0, pose, () => frozen);
+      const pixel = new Uint8Array(4);
+      gl.readPixels(64, 48, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return [...pixel];
+    };
+    const ordinary = [read(water, empty), read(empty, snowWater), read(empty, hailWater), read(water, empty, 22)];
+    camera.faceRainbow(22);
+    return [...ordinary.slice(0, 3), read(water, empty, 22), ordinary[3], read(empty, empty, 22), read(empty, snowWater, 22)];
+  });
+  assert.ok(rain[2] - rain[0] > 30 && snow[0] - rain[0] > 30 && hail[2] - hail[1] > 25,
+    `Rain, snow and hail have distinct colours (${rain}, ${snow}, ${hail})`);
+  const greenBand = pixel => pixel[1] - Math.max(pixel[0], pixel[2]);
+  assert.ok(bow[1] - wrongAngle[1] > 20 && greenBand(bow) - greenBand(wrongAngle) > 20 &&
+    [wrongAngle, dryAngle, iceAngle].every(pixel => greenBand(pixel) < 5),
+    `The primary bow requires liquid rain at the antisolar angle (${bow}, ${wrongAngle}, ${dryAngle}, ${iceAngle})`);
 }
 
 async function checkSettingInfo(page) {
@@ -385,6 +428,7 @@ async function cpu(page, browser, url) {
   await checkViews(page, '#cpu');
   await checkThinCloudRendering(page);
   await checkLightingOcclusion(page);
+  await checkPrecipitationRendering(page);
   await checkLighting(page, '#cpu');
   await checkPresets(page);
   await checkSettingInfo(page);
@@ -414,7 +458,7 @@ async function cpu(page, browser, url) {
 }
 
 async function gpu(page) {
-  for (const name of ['cumulus', 'stratus', 'stratocumulus', 'storm', 'cirrus']) {
+  for (const name of ['cumulus', 'stratus', 'stratocumulus', 'storm', 'cirrus', 'snow', 'hail', 'sunshower']) {
     await selectBackend(page, 'cpu');
     await selectScenario(page, name);
     await page.evaluate(() => { window.cpuFixtures = []; });

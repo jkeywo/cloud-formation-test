@@ -13,15 +13,15 @@ extern "C" void emscripten_notify_memory_growth(int) {}
 
 namespace {
 // The air fields store heat anomaly, pressure and two horizontal velocities.
-struct Cell { float v, c, ice, rain, lift, forcing, phase, layerOffset; };
-static_assert(sizeof(Cell) == 8 * sizeof(float));
+struct Cell { float v, c, ice, rain, lift, forcing, phase, layerOffset, snow, hail; };
+static_assert(sizeof(Cell) == 10 * sizeof(float));
 constexpr int standardCapacity = 1024 * 1024;
 constexpr int capacity = 256 * 256 * 64;
 #ifdef __wasm_simd128__
 using WaterVector = float __attribute__((vector_size(16)));
 struct Block {
     // Each lane is a neighbouring x cell. The same storage also holds the fallback layout.
-    WaterVector v, c, ice, rain, lift, forcing, phase, layerOffset;
+    WaterVector v, c, ice, rain, lift, forcing, phase, layerOffset, snow, hail;
 };
 static_assert(sizeof(Block) == 4 * sizeof(Cell));
 int packedWidth, packedHeight, packedDepth;
@@ -86,6 +86,40 @@ float evolving_noise(float x, float z, unsigned seed, unsigned period, float tim
     return mix(base, mix(current,next,eased), variation);
 }
 float flux(float speed, float upstream, float downstream) { return speed * (speed >= 0 ? upstream : downstream); }
+
+template<typename T>
+struct FallingWater { T rain, snow, hail; };
+
+// Keep the scalar and SIMD phase exchanges in the same order for reproducibility.
+template<typename T, typename Maximum, typename Minimum, typename Unit>
+FallingWater<T> precipitate(T& vapour, T& cloud, T& ice, T rain, T snow, T hail,
+                           T saturation, T iceSaturation, T cold, T warm, T rise,
+                           float rate, Maximum maximum, Minimum minimum, Unit unit) {
+    const T newRain = maximum(0, cloud - (.24f - .15f * rate)) * rate * .18f;
+    const T newSnow = maximum(0, ice - .20f) * rate * .085f;
+    cloud -= newRain;
+    ice -= newSnow;
+    const T meltedSnow = snow * warm * .42f;
+    const T meltedHail = hail * warm * .012f;
+    const T dry = maximum(0, iceSaturation - vapour);
+    const T snowLoss = (snow - meltedSnow) * dry * .26f;
+    const T hailLoss = (hail - meltedHail) * dry * .032f;
+    snow += newSnow - meltedSnow - snowLoss;
+    hail -= meltedHail + hailLoss;
+    const T rainLoss = rain * maximum(0, saturation - vapour) * .36f;
+    rain += newRain + meltedSnow + meltedHail - rainLoss;
+    vapour += rainLoss + snowLoss + hailLoss;
+
+    // Compact ice grows by riming in rising air that still contains supercooled droplets.
+    const T riming = cold * (1 - cold) * 4 * unit((rise - .09f) * 5) * unit(cloud * 6);
+    const T snowSeeds = snow * riming * .15f;
+    const T frozenRain = rain * riming * .09f;
+    const T accreted = minimum(cloud, (hail + snowSeeds + frozenRain) * riming * .22f);
+    cloud -= accreted;
+    snow -= snowSeeds;
+    rain -= frozenRain;
+    return {rain, snow, hail + snowSeeds + frozenRain + accreted};
+}
 
 struct Water { float vapour, cloud, ice, rain; };
 #ifndef __wasm_simd128__
@@ -205,6 +239,17 @@ void tick_scalar(int w, int h, int d) {
             const float rain = max(0, a.rain + flux(westFlux * .65f, left.rain, a.rain) - flux(eastFlux * .65f, a.rain, right.rain)
                 + flux(northFlux * .65f, near.rain, a.rain) - flux(southFlux * .65f, a.rain, far.rain)
                 + (lowerFlux * .65f - .30f) * a.rain - (upperFlux * .65f - (y > 0 ? .30f : 0)) * down.rain);
+            auto moveFrozen = [&](float Cell::*field, float drift, float fall, float growth) {
+                const float here = a.*field;
+                const float lowerFall = fall + growth * clamp((here + up.*field) * 7);
+                const float upperFall = y > 0 ? fall + growth * clamp((here + down.*field) * 7) : 0;
+                return max(0, here + flux(westFlux * drift, left.*field, here) - flux(eastFlux * drift, here, right.*field)
+                    + flux(northFlux * drift, near.*field, here) - flux(southFlux * drift, here, far.*field)
+                    + flux(lowerFlux * drift - lowerFall, up.*field, here)
+                    - flux(upperFlux * drift - upperFall, here, down.*field));
+            };
+            const float snow = moveFrozen(&Cell::snow, .85f, .095f, 0);
+            const float hail = moveFrozen(&Cell::hail, .95f, .11f, .29f);
             Water water;
             std::memcpy(&water, &transported, sizeof(water));
             float vapour = water.vapour;
@@ -257,12 +302,11 @@ void tick_scalar(int w, int h, int d) {
             ice -= lostIce;
             vapour += lostCloud + lostIce;
             localLift += p[26] * .30f * (condensed - lostCloud - lostIce);
-            const float precip = max(0, cloud - (.24f - .15f * p[20])) * p[20] * .18f;
-            const float icePrecip = max(0, ice - .20f) * p[20] * .075f;
-            const float rainLoss = rain * max(0, liquidSaturation - vapour) * .36f;
-            target[x] = {max(0, vapour + rainLoss), max(0, cloud - precip), max(0, ice - icePrecip),
-                max(0, rain + precip + icePrecip - rainLoss), clamp(localLift, -1.f),
-                clamp(pressure), clamp(vx), clamp(vz)};
+            const auto falling = precipitate(vapour, cloud, ice, rain, snow, hail,
+                liquidSaturation, iceSaturation, cold, aboveFreezing, uy, p[20],
+                max, min, [](float value) { return clamp(value); });
+            target[x] = {max(0, vapour), max(0, cloud), max(0, ice), max(0, falling.rain), clamp(localLift, -1.f),
+                clamp(pressure), clamp(vx), clamp(vz), max(0, falling.snow), max(0, falling.hail)};
         }
     }
 }
@@ -361,6 +405,67 @@ const unsigned char* weather_rgba(int w, int h, int d) {
     }
 #endif
     return image;
+}
+
+const unsigned char* weather_frozen_rgba(int w, int h, int d) {
+    const int count = w * h * d;
+    auto* image = reinterpret_cast<unsigned char*>(projected);
+#ifdef __wasm_simd128__
+    if (packedWidth) {
+        auto bytes = [](Quad water) {
+            const Quad scaled = clamp(water) * 255.f + .5f;
+            return wasm_i32x4_trunc_sat_f32x4((v128_t)scaled);
+        };
+        const auto zero = wasm_i32x4_splat(0);
+        for (int row = 0; row < h * d; ++row) {
+            auto* line = image + row * w * 4;
+            if (!(activeWater[side][row] & (snowfall | hailfall))) {
+                std::memset(line, 0, w * 4);
+                continue;
+            }
+            for (int x = 0; x < w; x += 4) {
+                const auto& block = blocks(side)[(row * w + x) / 4];
+                const auto phases = wasm_u16x8_narrow_i32x4(bytes(block.snow), bytes(block.hail));
+                const auto lanes = wasm_u8x16_narrow_i16x8(phases, zero);
+                wasm_v128_store(line + x * 4, wasm_i8x16_shuffle(lanes, lanes,
+                    0, 4, 8, 8, 1, 5, 8, 8, 2, 6, 8, 8, 3, 7, 8, 8));
+            }
+        }
+        return image;
+    }
+#endif
+    for (int i = 0; i < count; ++i) {
+        const float snow = cells(side)[i].snow, hail = cells(side)[i].hail;
+        image[i * 4] = static_cast<unsigned char>(clamp(snow) * 255 + .5f);
+        image[i * 4 + 1] = static_cast<unsigned char>(clamp(hail) * 255 + .5f);
+        image[i * 4 + 2] = image[i * 4 + 3] = 0;
+    }
+    return image;
+}
+
+const float* weather_frozen_projection(int w, int h, int d, int section, int slice) {
+    const int rows = section ? h : d;
+    for (int row = 0; row < rows; ++row) for (int x = 0; x < w; ++x) {
+        const int layer = section ? slice : row;
+        const int start = section ? row : 0, end = section ? row + 1 : h;
+        float snow = 0, hail = 0;
+        for (int y = start; y < end; ++y) {
+            const int cell = (layer * h + y) * w + x;
+#ifdef __wasm_simd128__
+            if (packedWidth) {
+                const auto& block = blocks(side)[cell / 4];
+                snow = max(snow, block.snow[cell % 4]);
+                hail = max(hail, block.hail[cell % 4]);
+                continue;
+            }
+#endif
+            snow = max(snow, cells(side)[cell].snow);
+            hail = max(hail, cells(side)[cell].hail);
+        }
+        projected[(row * w + x) * 2] = snow;
+        projected[(row * w + x) * 2 + 1] = hail;
+    }
+    return projected;
 }
 
 const float* weather_projection(int w, int h, int d, int section, int slice) {

@@ -2,6 +2,7 @@ struct Camera { eye: vec4f, right: vec4f, up: vec4f, flags: vec4f, sun: vec4f }
 @group(0) @binding(0) var volume: texture_3d<f32>;
 @group(0) @binding(1) var interpolator: sampler;
 @group(0) @binding(2) var<uniform> camera: Camera;
+@group(0) @binding(3) var frozenVolume: texture_3d<f32>;
 
 const extent = vec3f(1,.58,1);
 
@@ -33,7 +34,8 @@ fn sunlightAt(point: vec3f, sun: vec3f, inverseSun: vec3f, opacity: f32) -> f32 
         let tex = volumeUV(point + sun * (start + (f32(i) + .5) * stepSize));
         let water = textureSampleLevel(volume,interpolator,tex,2);
         let edge = min(min(tex.x,1 - tex.x),min(tex.z,1 - tex.z));
-        depth += (water.y + water.z + water.w * .12) * smoothstep(0,.075,edge);
+        let solids = textureSampleLevel(frozenVolume,interpolator,tex,0).rg;
+        depth += (water.y + water.z + water.w * .12 + .16 * solids.x + .09 * solids.y) * smoothstep(0,.075,edge);
     }
     return exp(-depth * stepSize * 15 * opacity);
 }
@@ -77,15 +79,18 @@ fn cloudDetail(position: vec3f) -> f32 {
 
 @fragment fn fragment(input: Vertex) -> @location(0) vec4f {
     let screen = vec2f(input.uv.x * 2 - 1, 1 - input.uv.y * 2);
-    let direction = -camera.eye.xyz;
-    let origin = -direction * 4 + camera.right.xyz * (screen.x * camera.right.w)
-                               + camera.up.xyz * (screen.y * camera.up.w);
+    let vapour = camera.flags.x == 1;
+    let precipitationOnly = camera.flags.x == 2;
+    let dynamicLighting = camera.sun.w > .5 && !vapour;
+    var direction = -camera.eye.xyz;
+    let offset = camera.right.xyz * (screen.x * camera.right.w) + camera.up.xyz * (screen.y * camera.up.w);
+    var origin = -direction * 4 + vec3f(0,camera.flags.w,0);
+    if (dynamicLighting) { direction = normalize(direction + offset / 4); }
+    else { origin += offset; }
     let inverse = reciprocal(direction);
     let span = rayInterval(origin,inverse,extent);
     let start = span.x;
     let end = span.y;
-    let vapour = camera.flags.x > .5;
-    let dynamicLighting = camera.sun.w > .5 && !vapour;
     let skyHeight = clamp(input.uv.y,0,1);
     var sky = select(mix(vec3f(.13,.31,.52),vec3f(.44,.61,.75),skyHeight),
                      mix(vec3f(.040,.087,.15),vec3f(.16,.26,.37),skyHeight),vapour);
@@ -99,6 +104,7 @@ fn cloudDetail(position: vec3f) -> f32 {
     let sun = camera.sun.xyz;
     var inverseSun = vec3f(0);
     var sunColour = vec3f(1);
+    var bowSpectrum = vec3f(0);
     var daylight = 1.;
     var sunward = 0.;
     var background = select(sky * sky,sky,vapour);
@@ -107,8 +113,13 @@ fn cloudDetail(position: vec3f) -> f32 {
         daylight = smoothstep(.01,.78,sun.y);
         let airMass = 1 / (.13 + .87 * sun.y);
         sunColour = exp(-vec3f(.085,.19,.43) * airMass);
-        let look = normalize(direction + .78 * screen.x * camera.right.xyz + .66 * screen.y * camera.up.xyz);
-        let cosine = dot(look,sun);
+        let cosine = dot(direction,sun);
+        // The primary bow is centred on the antisolar direction, with red on the outside.
+        if (!precipitationOnly && cosine < -.71 && cosine > -.80) {
+            let angle = degrees(acos(-cosine));
+            let spectral = (vec3f(42.2,41.35,40.45) - angle) * vec3f(2.5,2.5,2.2);
+            bowSpectrum = exp(-spectral * spectral);
+        }
         sunward = pow(max(0,cosine),4);
         let rayleigh = .75 * (1 + cosine * cosine);
         let aerosol = pow(max(0,cosine),14);
@@ -128,6 +139,7 @@ fn cloudDetail(position: vec3f) -> f32 {
         background = max(vec3f(0),background + sunColour * shafts * scatterStrength * select(1,.55,onGround));
     }
     var cloud = vec4f(0);
+    var rainbow = vec3f(0);
     if (end > start) {
         let stepSize = (end - start) / camera.flags.y;
         for (var i = 0; i < i32(camera.flags.y); i++) {
@@ -137,9 +149,20 @@ fn cloudDetail(position: vec3f) -> f32 {
             var cloudWater = water.yz;
             if (!vapour) { cloudWater = mix(cloudWater,textureSampleLevel(volume,interpolator,tex,2).yz,.45); }
             let condensate = cloudWater.x + cloudWater.y;
-            let rainDensity = water.w * .20;
+            var solids = vec2f(0);
+            if (!vapour) { solids = textureSampleLevel(frozenVolume,interpolator,tex,0).rg; }
+            let falling = vec3f(water.w,solids);
+            var precip = vec3f(0);
+            let time = camera.flags.z;
+            if (falling.x > .003 && !vapour) { precip.x = falling.x * (.29 + 1.1 *
+                smoothstep(.37,.78,cloudDetail(tex * vec3f(110,14,110) - vec3f(0,time*8,0)))); }
+            if (falling.y > .003) { precip.y = falling.y * (.28 + 1.45 *
+                smoothstep(.43,.83,cloudDetail(tex * vec3f(64,55,64) - vec3f(time*.7,time*4,0)))); }
+            if (falling.z > .003) { precip.z = falling.z * (.28 + 2.3 *
+                smoothstep(.54,.88,cloudDetail(tex * vec3f(69,63,69) - vec3f(0,time*13,0)))); }
+            let precipitationDensity = precip.x + precip.y + precip.z;
             var cloudDensity = 0.;
-            if (!vapour && condensate > 0.) {
+            if (!vapour && !precipitationOnly && condensate > 0.) {
                 // Give thin condensate a soft opacity, with texture proportional to its density.
                 cloudDensity = 1.25 * pow(condensate,.76);
                 if (condensate > .006) {
@@ -147,14 +170,28 @@ fn cloudDetail(position: vec3f) -> f32 {
                     cloudDensity *= mix(1.,mix(.90,1.10,grain),smoothstep(.006,.020,condensate));
                 }
             }
-            var density = select(cloudDensity + rainDensity, max(0,water.x - .24) * .45, vapour);
+            var density = select(cloudDensity + precipitationDensity, max(0,water.x - .24) * .45, vapour);
             let sideDistance = min(min(tex.x,1 - tex.x),min(tex.z,1 - tex.z));
-            density *= smoothstep(0,.075,sideDistance);
+            let boundary = smoothstep(0,.075,sideDistance);
+            density *= boundary;
+            if (water.w > .003 && max(max(bowSpectrum.x,bowSpectrum.y),bowSpectrum.z) > .018) {
+                let transmission = sunlightAt(point,sun,inverseSun,camera.eye.w);
+                rainbow += (1 - cloud.a) * bowSpectrum * sunColour * (water.w * boundary * transmission * stepSize * 14);
+            }
             if (density < select(.001,.006,vapour)) { continue; }
             var colour = vec3f(.30,.87,.72);
             if (!vapour) {
-                let rainColour = select(vec3f(.36,.43,.51),vec3f(.10,.15,.22),dynamicLighting);
-                colour = rainColour;
+                var rainColour = vec3f(.41,.72,.92);
+                var snowColour = vec3f(.90,.95,1);
+                var hailColour = vec3f(.78,.59,.96);
+                if (dynamicLighting) {
+                    rainColour *= rainColour;
+                    snowColour *= snowColour;
+                    hailColour *= hailColour;
+                }
+                let precipColour = (rainColour * precip.x + snowColour * precip.y + hailColour * precip.z)
+                    / max(.00001,precipitationDensity);
+                colour = precipColour;
                 if (cloudDensity > 0.) {
                     if (dynamicLighting) {
                         let transmission = sunlightAt(point,sun,inverseSun,camera.eye.w);
@@ -170,7 +207,7 @@ fn cloudDetail(position: vec3f) -> f32 {
                         let daylightTint = mix(vec3f(1.,.985,.96),vec3f(.88,.94,1.),cloudWater.y / condensate);
                         colour = mix(ambient,daylightTint,sunlight);
                     }
-                    colour = mix(colour,rainColour,rainDensity / (cloudDensity + rainDensity));
+                    colour = mix(colour,precipColour,precipitationDensity / (cloudDensity + precipitationDensity));
                 }
                 if (!dynamicLighting) { colour *= colour; }
             }
@@ -179,6 +216,6 @@ fn cloudDetail(position: vec3f) -> f32 {
             if (cloud.a > .985) { break; }
         }
     }
-    let result = cloud.rgb + (1 - cloud.a) * background;
+    let result = cloud.rgb + (1 - cloud.a) * background + rainbow;
     return vec4f(select(sqrt(result),result,vapour),1);
 }

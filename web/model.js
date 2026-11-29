@@ -1,4 +1,5 @@
 export const weatherParameterCount = 36;
+export const weatherCellStride = 10;
 // Minimum, maximum, increment, default and display unit.
 export const parameters = {
   moisture: [0, .025, .0005, .018, ''],
@@ -53,6 +54,16 @@ export const scenarios = {
   storm: { title: 'Cumulonimbus', moisture: .019, lift: 1.50, cap: .90, stability: .29,
     gradient: .74, temperature: .04, freezing: .80, sourceCycle: 14, thermalVariation: .85,
     thermalScale: 5, boundaryHumidity: .46, freeHumidity: .18 },
+  sunshower: { title: 'Sunshower', moisture: .023, lift: .95, cap: .72, stability: .42,
+    gradient: .74, temperature: .18, freezing: .98, sourceCycle: 14, thermalVariation: 1,
+    thermalScale: 6, boundaryHumidity: .53, freeHumidity: .32 },
+  snow: { title: 'Snow showers', moisture: .0025, lift: .16, cap: .62, stability: .92,
+    temperature: -.98, freezing: .10, sourceCycle: 18, thermalVariation: .10, inversionStrength: .12,
+    boundaryHumidity: .95, freeHumidity: .80, layerHumidity: 1.10, layerVariation: .04,
+    moistureHeight: .40, moistureDepth: .16 },
+  hail: { title: 'Hailstorm', moisture: .019, lift: 1.65, cap: .90, stability: .24,
+    gradient: .74, temperature: .04, freezing: .80, sourceCycle: 14, thermalVariation: .85,
+    thermalScale: 5, boundaryHumidity: .46, freeHumidity: .18 },
   cirrus: { title: 'Cirrus', moisture: 0, lift: .08, cap: .92, stability: .92, temperature: -.08,
     freezing: .62, sourceCycle: 10, thermalVariation: .35, thermalScale: 7, boundaryHumidity: .19,
     freeHumidity: .72, layerHumidity: .87, layerVariation: .50, moistureHeight: .85, moistureDepth: .18 },
@@ -78,9 +89,9 @@ function smoothNoise(seed, x, y, frequency) {
   return upper * (1 - b) + lower * b;
 }
 
-export function weatherWorld(dimensions, seed, profile, destination) {
+export function weatherWorld(dimensions, seed, profile, destination, stride = weatherCellStride) {
   const [w, h, d] = dimensions;
-  const state = destination ? destination.fill(0) : new Float32Array(w * h * d * 8);
+  const state = destination ? destination.fill(0) : new Float32Array(w * h * d * stride);
   const column = Array.from({ length: h }, (_, y) => {
     const altitude = 1 - y / (h - 1);
     const belowInversion = Math.max(0, Math.min(1, (profile.cap - altitude) * 11 + .45));
@@ -94,7 +105,7 @@ export function weatherWorld(dimensions, seed, profile, destination) {
     const patch = smoothNoise(seed, x / w, z / d, 8);
     const layerPatch = smoothNoise(seed ^ 871, x / w, z / d, 4);
     for (let y = 0; y < h; y++) {
-      const i = ((z * h + y) * w + x) * 8;
+      const i = ((z * h + y) * w + x) * stride;
       const { saturation, background, moistLayer } = column[y];
       const humidity = profile.layerHumidity > 0
         ? background + moistLayer * (profile.layerHumidity - background + profile.layerVariation * (layerPatch - .5))

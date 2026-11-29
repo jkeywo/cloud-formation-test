@@ -1,4 +1,4 @@
-import { weatherParameterCount } from './model.js';
+import { weatherCellStride, weatherParameterCount } from './model.js';
 
 export async function createGpu(canvas, onLost) {
   if (!navigator.gpu) throw new Error('WebGPU requires a supported browser on HTTPS or localhost.');
@@ -65,28 +65,38 @@ function gpuWorlds(device, context, { compute, render, project, pack, packCoarse
     const fieldBytes = state.byteLength;
     const storage = (bytes, copy = 0) => device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | copy });
     const fields = [0, 1].map(() => storage(fieldBytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC));
+    // Keep the added phases separate so the largest grid still fits the minimum binding limit.
+    const frozen = [0, 1].map(() => storage(fieldBytes / 4, GPUBufferUsage.COPY_SRC));
     const image = storage(width * Math.max(height, depth) * 16);
+    const frozenImage = storage(width * Math.max(height, depth) * 8);
     device.queue.writeBuffer(fields[0], 0, state);
     const computeGroups = fields.map((field, side) => uniforms.map((buffer, index) =>
-      group(compute, [field, fields[side ^ 1], buffer])));
-    const projections = fields.map(field => group(project, [field, image, display]));
-    const renderGroup = group(render, [image, display]);
+      group(compute, [field, fields[side ^ 1], buffer, frozen[side], frozen[side ^ 1]])));
+    const projections = fields.map((field, side) => group(project, [field, image, display, frozen[side], frozenImage]));
+    const renderGroup = group(render, [image, display, frozenImage]);
     const volume = device.createTexture({ dimension: '3d', size: dimensions, format: 'rgba8unorm', mipLevelCount: 3,
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
     const fine = volume.createView({ baseMipLevel: 0, mipLevelCount: 1 });
     const coarse = volume.createView({ baseMipLevel: 2, mipLevelCount: 1 });
-    const packing = fields.map(buffer => resources(pack, [{ buffer }, fine]));
+    const precipitation = device.createTexture({ dimension: '3d', size: dimensions, format: 'rgba8unorm',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    const frozenView = precipitation.createView();
+    const packing = fields.map((buffer, side) => device.createBindGroup({
+      layout: pack.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer } }, { binding: 1, resource: fine },
+        { binding: 4, resource: { buffer: frozen[side] } }, { binding: 5, resource: frozenView }],
+    }));
     const coarsePacking = device.createBindGroup({
       layout: packCoarse.getBindGroupLayout(0),
       entries: [{ binding: 1, resource: coarse }, { binding: 2, resource: fine }, { binding: 3, resource: sampler }],
     });
-    const orbitGroup = resources(orbit, [volume.createView(), sampler, { buffer: pose }]);
+    const orbitGroup = resources(orbit, [volume.createView(), sampler, { buffer: pose }, frozenView]);
     let volumeDirty = true;
     let projected = null;
     let side = 0;
 
     return {
-      frame(ticks, { opacity, vapour, section, slice, camera, time }, onComplete, onTiming) {
+      frame(ticks, { opacity, vapour, precipitationOnly, section, slice, camera, time }, onComplete, onTiming) {
         if (inFlight >= 2) return false;
         const encoder = device.createCommandEncoder();
         const timer = timing && onTiming ? frameTimer(device) : null;
@@ -117,7 +127,7 @@ function gpuWorlds(device, context, { compute, render, project, pack, packCoarse
             volumeDirty = false;
           }
         } else {
-          integers.set([width, height, depth, Number(section), slice, Number(vapour)]);
+          integers.set([width, height, depth, Number(section), slice, vapour ? 1 : precipitationOnly ? 2 : 0]);
           floats[6] = opacity;
           floats[7] = time;
           device.queue.writeBuffer(display, 0, packet);
@@ -146,21 +156,36 @@ function gpuWorlds(device, context, { compute, render, project, pack, packCoarse
         return true;
       },
       async snapshot() {
-        const buffer = device.createBuffer({ size: fieldBytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const buffer = device.createBuffer({ size: fieldBytes + fieldBytes / 4,
+          usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
         try {
           const encoder = device.createCommandEncoder();
           encoder.copyBufferToBuffer(fields[side], 0, buffer, 0, fieldBytes);
+          encoder.copyBufferToBuffer(frozen[side], 0, buffer, fieldBytes, fieldBytes / 4);
           device.queue.submit([encoder.finish()]);
           await buffer.mapAsync(GPUMapMode.READ);
-          return new Float32Array(buffer.getMappedRange().slice(0));
+          const bytes = buffer.getMappedRange();
+          const base = new Float32Array(bytes, 0, fieldBytes / 4);
+          const solids = new Float32Array(bytes, fieldBytes, fieldBytes / 16);
+          const result = new Float32Array(base.length / 8 * weatherCellStride);
+          for (let i = 0; i < solids.length / 2; i++) {
+            const a = i * 8, b = i * weatherCellStride;
+            for (let channel = 0; channel < 8; channel++) result[b + channel] = base[a + channel];
+            result[b + 8] = solids[i * 2];
+            result[b + 9] = solids[i * 2 + 1];
+          }
+          return result;
         } finally {
           buffer.destroy();
         }
       },
       destroy() {
         fields.forEach(field => field.destroy());
+        frozen.forEach(field => field.destroy());
         image.destroy();
+        frozenImage.destroy();
         volume.destroy();
+        precipitation.destroy();
       },
     };
   }

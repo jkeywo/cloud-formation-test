@@ -35,6 +35,7 @@
         <output id="sun-angle-value" for="sun-angle"></output>
         <input id="sun-angle" type="range" min="0" max="180" step="1" value="28" disabled>
       </div>
+      <button id="rainbow-view" hidden>Face rainbow angle</button>
     </div>
     <div id="viewport">
       <canvas id="cpu" aria-label="Cloud simulation" tabindex="0" hidden></canvas>
@@ -43,10 +44,13 @@
         <span id="view-label">3D ATMOSPHERE</span>
         <div class="field-controls">
           <label class="field-label" for="field" data-setting-info>Display</label>
-          <select id="field"><option value="cloud">Cloud water</option><option value="vapour">Vapour</option></select>
+          <select id="field"><option value="cloud">Cloud water</option><option value="precipitation">Precipitation</option><option value="vapour">Vapour</option></select>
         </div>
       </div>
       <div id="legend"><span id="legend-min">Clear</span><i></i><span id="legend-max">Dense</span></div>
+      <div class="precip-key" aria-label="Precipitation colours">
+        <span>Rain</span><span>Snow</span><span>Hail</span>
+      </div>
     </div>
     <footer>
       <div class="actions">

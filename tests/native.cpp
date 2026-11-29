@@ -11,7 +11,7 @@ extern "C" void weather_tick();
 
 namespace {
 constexpr int width = 8, height = 8, depth = 4;
-constexpr int stride = 8;
+constexpr int stride = 10;
 
 void check(bool condition, const char* message) {
     if (!condition) {
@@ -158,6 +158,44 @@ int main() {
     weather_tick();
     check(cell(3, 1, 1)[1] == 0 && cell(3, 1, 1)[2] > 0,
           "Cold air between ice and liquid saturation deposits ice without producing cloud droplets");
+
+    p = reset();
+    p[18] = .30f;
+    p[20] = 1;
+    cell(3, 2, 1)[2] = .8f;
+    weather_tick();
+    check(cell(3, 2, 1)[8] > .03f && cell(3, 2, 1)[3] == 0,
+          "Aggregated ice forms snow in cold air");
+
+    auto rimedHail = [](float heat) {
+        auto* config = reset();
+        config[15] = .1f;
+        config[18] = .63f;
+        auto* layer = cell(3, 2, 1);
+        layer[0] = .75f;
+        layer[1] = .5f;
+        layer[4] = heat;
+        layer[8] = .30f;
+        weather_tick();
+        return cell(3, 2, 1)[9];
+    };
+    check(rimedHail(.22f) > .02f && rimedHail(0) == 0,
+          "Hail grows from frozen seeds and supercooled water in a strong updraft");
+
+    p = reset();
+    cell(3, height - 2, 1)[0] = .78f;
+    cell(3, height - 2, 1)[8] = .25f;
+    cell(3, height - 2, 1)[9] = .25f;
+    weather_tick();
+    check(cell(3, height - 2, 1)[3] > .03f && cell(3, height - 2, 1)[9] > .09f,
+          "Warm air melts snow to rain while dense hail persists longer");
+    float phaseWater = 0;
+    for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const auto* value = cell(x,y,z);
+            phaseWater += value[0] + value[1] + value[2] + value[3] + value[8] + value[9];
+        }
+    check(std::abs(phaseWater - 1.28f) < 1e-5f, "Precipitation transport and melting conserve water above the surface");
 
     p = reset();
     for (int z = 0; z < depth; ++z) for (int y = 0; y < height; ++y)

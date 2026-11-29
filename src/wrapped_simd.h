@@ -1,19 +1,22 @@
 // Included by weather.cpp for the WebAssembly SIMD build.
 using Quad = WaterVector;
 
-enum WaterPhase { clouds = 1, crystals = 2, precipitation = 4 };
+enum WaterPhase { clouds = 1, crystals = 2, rainfall = 4, snowfall = 8, hailfall = 16 };
 unsigned char activeWater[2][256 * 1024];
 
 struct WaterActivity {
-    v128_t cloud{}, ice{}, rain{};
-    void add(Quad c, Quad i, Quad r) {
+    v128_t cloud{}, ice{}, rain{}, snow{}, hail{};
+    void add(Quad c, Quad i, Quad r, Quad s, Quad h) {
         cloud = wasm_v128_or(cloud, (v128_t)c);
         ice = wasm_v128_or(ice, (v128_t)i);
         rain = wasm_v128_or(rain, (v128_t)r);
+        snow = wasm_v128_or(snow, (v128_t)s);
+        hail = wasm_v128_or(hail, (v128_t)h);
     }
     unsigned char phases() const {
         return (wasm_v128_any_true(cloud) ? clouds : 0) | (wasm_v128_any_true(ice) ? crystals : 0)
-            | (wasm_v128_any_true(rain) ? precipitation : 0);
+            | (wasm_v128_any_true(rain) ? rainfall : 0) | (wasm_v128_any_true(snow) ? snowfall : 0)
+            | (wasm_v128_any_true(hail) ? hailfall : 0);
     }
 };
 
@@ -29,9 +32,10 @@ void pack_cells(Block* blocks, const Cell* cells, unsigned char* activity, int w
             const auto& a = cells[i], &b = cells[i + 1], &c = cells[i + 2], &d = cells[i + 3];
             const Block block{lanes(a,b,c,d,&Cell::v), lanes(a,b,c,d,&Cell::c), lanes(a,b,c,d,&Cell::ice),
                 lanes(a,b,c,d,&Cell::rain), lanes(a,b,c,d,&Cell::lift), lanes(a,b,c,d,&Cell::forcing),
-                lanes(a,b,c,d,&Cell::phase), lanes(a,b,c,d,&Cell::layerOffset)};
+                lanes(a,b,c,d,&Cell::phase), lanes(a,b,c,d,&Cell::layerOffset),
+                lanes(a,b,c,d,&Cell::snow), lanes(a,b,c,d,&Cell::hail)};
             blocks[i / 4] = block;
-            water.add(block.c, block.ice, block.rain);
+            water.add(block.c, block.ice, block.rain, block.snow, block.hail);
         }
         activity[row] = water.phases();
     }
@@ -42,7 +46,7 @@ void unpack_cells(Cell* cells, const Block* blocks, int count) {
         const auto& b = blocks[i / 4];
         for (int lane = 0; lane < 4; ++lane)
             cells[i + lane] = {b.v[lane], b.c[lane], b.ice[lane], b.rain[lane], b.lift[lane],
-                b.forcing[lane], b.phase[lane], b.layerOffset[lane]};
+                b.forcing[lane], b.phase[lane], b.layerOffset[lane], b.snow[lane], b.hail[lane]};
     }
 }
 
@@ -195,6 +199,19 @@ Quad move_rain(const VolumeRows& row, FaceFluxes faces, bool ceiling) {
         - (faces.above * .65f - (ceiling ? 0 : .30f)) * row.above[row.x].rain);
 }
 
+Quad move_frozen(const VolumeRows& row, FaceFluxes faces, bool ceiling, Quad Block::*field,
+                 float drift, float fall, float growth) {
+    const Quad here = row.center[row.x].*field, below = row.below[row.x].*field, above = row.above[row.x].*field;
+    const Quad lowerFall = fall + growth * clamp((here + below) * 7);
+    const Quad upperFall = ceiling ? splat(0) : fall + growth * clamp((here + above) * 7);
+    return positive(here + flux(faces.west * drift, row.west_of(field), here)
+        - flux(faces.east * drift, here, row.east_of(field))
+        + flux(faces.north * drift, row.north[row.x].*field, here)
+        - flux(faces.south * drift, here, row.south[row.x].*field)
+        + flux(faces.below * drift - lowerFall, below, here)
+        - flux(faces.above * drift - upperFall, here, above));
+}
+
 void tick_wrapped(int w, int h, int d) {
     const int columns = w / 4;
     const auto* old = blocks(side);
@@ -258,7 +275,9 @@ void tick_wrapped(int w, int h, int d) {
             Quad vapour = move_water(neighbors, faces, &Block::v, diffusion);
             Quad cloud = active & clouds ? positive(move_water(neighbors, faces, &Block::c, diffusion)) : splat(0);
             Quad ice = active & crystals ? positive(move_water(neighbors, faces, &Block::ice, diffusion)) : splat(0);
-            Quad rain = active & precipitation ? move_rain(neighbors, faces, ceiling) : splat(0);
+            const Quad rain = active & rainfall ? move_rain(neighbors, faces, ceiling) : splat(0);
+            const Quad snow = active & snowfall ? move_frozen(neighbors, faces, ceiling, &Block::snow, .85f, .095f, 0) : splat(0);
+            const Quad hail = active & hailfall ? move_frozen(neighbors, faces, ceiling, &Block::hail, .95f, .11f, .29f) : splat(0);
 
             const Quad ux = (a.phase - .5f) * 1.30f, uz = (a.layerOffset - .5f) * 1.30f;
             const Quad uy = clamp((a.lift * airBuoyancy * 2.2f + (up.forcing - down.forcing) * .45f)
@@ -292,9 +311,11 @@ void tick_wrapped(int w, int h, int d) {
             const Quad fromFreezing = freezingOffset - heatEffect * .60f;
             const Quad cold = clamp(fromFreezing * 7), aboveFreezing = clamp(-fromFreezing * 7);
             const Quad liquidExcess = vapour - liquidSaturation;
-            const Quad iceExcess = vapour - liquidSaturation * (1 - .18f * cold);
+            const Quad iceSaturation = liquidSaturation * (1 - .18f * cold);
+            const Quad iceExcess = vapour - iceSaturation;
             if (!active && !wasm_v128_any_true((v128_t)(iceExcess > 0.f))) {
-                output[x] = {vapour, splat(0), splat(0), splat(0), clamp(heat, -1), clamp(pressure), clamp(vx), clamp(vz)};
+                output[x] = {vapour, splat(0), splat(0), splat(0), clamp(heat, -1), clamp(pressure), clamp(vx), clamp(vz),
+                    splat(0), splat(0)};
                 continue;
             }
             const Quad toLiquid = positive(liquidExcess) * p[10] * (1 - cold);
@@ -313,12 +334,12 @@ void tick_wrapped(int w, int h, int d) {
             ice -= lostIce;
             vapour += lostCloud + lostIce;
             heat += p[26] * .30f * (condensed - lostCloud - lostIce);
-            const Quad precip = positive(cloud - (.24f - .15f * p[20])) * p[20] * .18f;
-            const Quad icePrecip = positive(ice - .20f) * p[20] * .075f;
-            const Quad rainLoss = rain * positive(liquidSaturation - vapour) * .36f;
-            output[x] = {positive(vapour + rainLoss), positive(cloud - precip), positive(ice - icePrecip),
-                positive(rain + precip + icePrecip - rainLoss), clamp(heat, -1), clamp(pressure), clamp(vx), clamp(vz)};
-            water.add(output[x].c, output[x].ice, output[x].rain);
+            const auto falling = precipitate(vapour, cloud, ice, rain, snow, hail, liquidSaturation, iceSaturation,
+                cold, aboveFreezing, uy, p[20], [](float lower, Quad value) { return maximum(splat(lower), value); },
+                minimum, [](Quad value) { return clamp(value); });
+            output[x] = {positive(vapour), positive(cloud), positive(ice), positive(falling.rain),
+                clamp(heat, -1), clamp(pressure), clamp(vx), clamp(vz), positive(falling.snow), positive(falling.hail)};
+            water.add(output[x].c, output[x].ice, output[x].rain, output[x].snow, output[x].hail);
         }
         nextActivity[centerRow] = water.phases();
     }

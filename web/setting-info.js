@@ -114,7 +114,7 @@ const details = {
   ],
   rain: [
     'Cloud droplets and ice particles can grow large enough to fall. Some of that precipitation evaporates before it reaches the ground.',
-    'Higher values convert more suspended droplets and ice into falling precipitation. The amount that reaches the ground also depends on how dry the air underneath is.',
+    'Higher values turn more suspended water into rain and snow. Hail grows when ice or falling rain encounters supercooled cloud droplets in a strong updraft.',
     ['NOAA · Precipitation', 'https://www.noaa.gov/jetstream/atmosphere/precipitation'],
   ],
   convectionFeedback: [
@@ -159,7 +159,7 @@ const details = {
   ],
   'dynamic-lighting': [
     'Clouds block part of the sunlight. Light scattered by the surrounding air makes the illuminated and shaded regions visible as crepuscular rays.',
-    'Adds atmospheric scattering, light shafts, and cloud shadows in the 3D cloud-water view. It changes the display only.',
+    'Adds atmospheric scattering, light shafts, cloud shadows, and a rainbow where sunlit rain intersects the viewing angle. It changes the display only.',
     sunlightScattering,
   ],
   'sun-angle': [
@@ -169,7 +169,7 @@ const details = {
   ],
   field: [
     'Water vapour is an invisible gas. Cloud droplets and ice crystals are condensed water. Meteorologists use different satellite bands to study moisture and clouds.',
-    'Chooses which simulated field to display. Cloud water shows the condensed cloud, including ice. Vapour shows the moisture field.',
+    'Cloud water includes suspended cloud and falling precipitation. Precipitation isolates rain, snow and hail. Vapour shows the moisture field.',
     ['NOAA NESDIS · How to Use Satellite Maps', 'https://www.nesdis.noaa.gov/imagery/interactive-maps/how-use-the-interactive-satellite-maps'],
   ],
   'droplets-backend': [
