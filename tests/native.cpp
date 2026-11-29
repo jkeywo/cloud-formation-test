@@ -27,7 +27,7 @@ float* cell(int x, int y, int z = 0) {
 float* reset(int layers, bool sky) {
     std::fill_n(cell(0, 0), width * height * layers * stride, 0.0f);
     auto* p = static_cast<float*>(weather_parameters());
-    std::fill_n(p, 28, 0.0f);
+    std::fill_n(p, 36, 0.0f);
     p[0] = width;
     p[1] = height;
     p[2] = layers;
@@ -36,6 +36,8 @@ float* reset(int layers, bool sky) {
     p[15] = 1;
     p[16] = .98f;
     p[18] = .6f;
+    p[29] = 1;
+    p[31] = 9;
     if (layers > 1) for (int z = 0; z < layers; ++z) for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) cell(x, y, z)[5] = cell(x, y, z)[6] = cell(x, y, z)[7] = .5f;
     return p;

@@ -17,7 +17,8 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 
 - The **3D** view opens by default. Drag with one finger or a mouse to orbit the atmosphere. Use the mouse wheel to zoom, or focus the canvas and use the arrow keys to orbit. **Reset camera** restores the opening angle.
 - Choose **Satellite**, **Cross-section**, or **Edit a slice** to set conditions at the edge. Satellite can reach all four lateral faces and Cross-section reaches the left and right faces of the selected slice. Strokes and pins snap to the nearest visible edge. Return to **3D** to see the result from any angle. Each CPU or GPU backend resumes its previous atmosphere. Changing the seed rebuilds the worlds.
-- The views share a **64 × 64 × 32** atmosphere. Satellite shows a top-down projection and paints at the selected altitude. Cross-section displays and paints on the selected depth slice. Brush depth controls how far the effect reaches off that plane. Add `?volume=0` to the URL to use the independent 2D worlds and their original grid sizes. In that mode, Satellite supports moisture and dry-air brushes and moisture pins.
+- Use **Simulation → Resolution** to choose **32 × 32 × 16**, **64 × 64 × 32** (default), or **128 × 128 × 64**. Changing resolution restarts the atmosphere and clears its pins. Higher resolution adds detail and costs more per tick. Scenes may take longer to develop at finer grids.
+- The views share one atmosphere. Satellite shows a top-down projection and paints at the selected altitude. Cross-section displays and paints on the selected depth slice. Brush depth controls how far the effect reaches off that plane. Add `?volume=0` to the URL to use the independent 2D worlds and their original grid sizes. In that mode, Satellite supports moisture and dry-air brushes and moisture pins.
 - Drag to apply **Moisture**, **Dry air**, **High pressure**, **Low pressure**, or **Inflow velocity** at the nearest face. Set size and strength before painting. **Pin source** makes the selected condition persistent. Choose a source from the list to move or delete it. The independent 2D worlds retain their original tools.
 - **Pause** freezes the simulation. Faint brush marks show pending input. **Step** applies pending input as it advances the simulation. A long queue can span multiple ticks. **Restart** rebuilds the active world from its seed, clears brushes and pins, and keeps the pause state.
 - **Cloud water** displays shaded liquid clouds, cool-toned ice, and rain below the cloud base. **Vapour** displays humidity. Wind direction 0° moves right. In the overhead view, 90° moves towards the bottom of the map. Vertical wind shear changes the east–west wind with altitude.
@@ -29,10 +30,10 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 | Scenario | Try adjusting |
 | --- | --- |
 | Cumulus | The 3D preset brings moist air in low. Seeded surface heating creates thermals that peak at different times. Adjust **Ground heating variation** to compare local thermals with broad heating. **Moist convection feedback** controls cooling in rising air and the heat exchange from condensation and evaporation. |
-| Stratus | Raise stability and lower the cap to keep a broad moist layer shallow. |
-| Stratocumulus | Adjust the thickness and moisture of the layer to open or close gaps in the deck. |
-| Cumulonimbus | Feed a deep column with moisture and lift, then vary rain formation and upper wind shear. |
-| Cirrus | Move the moist layer above the freezing height and change the shear to stretch the ice cloud. |
+| Stratus | A broad moist inflow and stable low layer form a continuous sheet. Change the moist layer height to move the deck. |
+| Stratocumulus | A shallow cap limits seeded thermals to low cells. Adjust cooling near the cap and ground heating variation to change the gaps. |
+| Cumulonimbus | A narrow moist inflow feeds a deep tower. Upper wind spreads the ice canopy and rain falls beneath. |
+| Cirrus | Patchy high-level inflow creates thin ice streaks. Change the inflow layer thickness and shear to vary their shape. |
 
 The 3D automaton updates pressure from local convergence, accelerates air down pressure gradients, and transports vapour, droplets, ice, and heat with the resulting flow. Moisture enters through the sides and clouds and vapour can leave at outflow faces. Solar heating enters through the ground alone. Temperature and altitude affect saturation and freezing. Stability and the adjustable cap limit rising air. Rain falls and can evaporate in dry air. The 2D compatibility worlds retain their wrapped horizontal boundaries and original sources.
 

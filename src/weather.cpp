@@ -6,7 +6,7 @@ struct Brush { float x, y, z, radius, depth, amount, kind, reserved; };
 constexpr int capacity = 1024 * 1024;
 Cell states[2][capacity];
 float projected[capacity * 4];
-float p[28];
+float p[36];
 Brush brushes[128];
 int side;
 
@@ -42,7 +42,7 @@ void weather_tick() {
     const bool sky = p[3] != 0;
     const bool open = d > 1;
     const int stamps = int(p[4]);
-    if (w < 2 || h < 2 || d < 1 || w > 1024 || h > 1024 || d > 64 ||
+    if (w < 2 || h < 2 || d < 1 || w > 1024 || h > 1024 || d > 128 ||
         w * h * d > capacity || stamps < 0 || stamps > 128 ||
         (w & (w - 1)) || (h & (h - 1)) || (d & (d - 1))) return;
     const float xscale = w / 256.0f, yscale = h / 128.0f;
@@ -98,9 +98,24 @@ void weather_tick() {
             if (!open) vapour += p[8] * (sky ? ground * (.015f + .985f * forcing) :
                 forcing * forcing * p[12]) * supply;
             if (edge && inflow > 0) {
-                const float layerFeed = clamp(1 - abs(altitude - p[22]) / p[14]);
+                const float along = abs(inwardX * p[5]) >= abs(inwardZ * p[6])
+                    ? float(z) / (d - 1) : float(x) / (w - 1);
+                float centreHeight = p[22], wet = 1;
+                if (p[28] > 0 || p[30] > 0) {
+                    const auto seed = unsigned(p[25]);
+                    const float variation = ground_noise(along * 7, 1 + altitude * 4 + supply * .55f, seed ^ 4321u);
+                    wet += p[28] * (clamp((variation - .30f) * 2.6f) - 1);
+                    centreHeight += p[30] * (ground_noise(along * 5, 2 + supply * .35f, seed ^ 1409u) - .5f);
+                }
+                if (p[29] < 1) {
+                    const float offset = (along - .5f) / (p[29] * .5f);
+                    const float plume = clamp(1 - offset * offset);
+                    wet *= plume * plume;
+                }
+                const float layerThickness = max(p[14], .7f / (h - 1));
+                const float layerFeed = clamp(1 - abs(altitude - centreHeight) / layerThickness);
                 const float moistAir = .15f + p[8] * 24 * (1 - altitude * p[26]) + layerFeed * p[21] * 24;
-                const float incoming = clamp(moistAir);
+                const float incoming = clamp(.15f + (moistAir - .15f) * wet);
                 vapour += clamp(inflow * .6f) * (incoming - vapour);
             }
             const float moistHeight = p[22] + (a.layerOffset - .5f) * .18f;
@@ -113,7 +128,7 @@ void weather_tick() {
                 if (p[24] > 0) {
                     const float u = float(x) / (w - 1), v = float(z) / (d - 1);
                     const auto seed = unsigned(p[25]);
-                    const float patch = ground_noise(u * 9, v * 9, seed);
+                    const float patch = ground_noise(u * p[31], v * p[31], seed);
                     const float phase = p[7] + ground_noise(u * 6, v * 6, seed ^ 7369u);
                     const float thermalPulse = clamp(1 - abs(phase - int(phase) - .5f) * 2);
                     const float hot = clamp((patch - .50f) * 2.85f);
@@ -166,7 +181,7 @@ void weather_tick() {
                 + .64f * (down.rain - a.rain)) : 0;
             const float heatEffect = open ? localLift * .14f - max(0, uy) * .36f * p[27] : 0;
             const float saturation = sky ? clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
-                - layer * .19f * p[15] + (1 - cap) * .17f + ground * .19f, .09f, 1.0f)
+                - layer * (.19f * p[15] + (open ? p[32] : 0)) + (1 - cap) * .17f + ground * .19f, .09f, 1.0f)
                 : .68f - p[12] * forcing * .30f;
             const float excess = vapour - saturation;
             const float condensed = max(0, excess) * p[10];

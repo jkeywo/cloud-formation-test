@@ -116,8 +116,20 @@ assert.ok(readCell(rising, 8, 12, 8, 4) > .01, 'Buoyancy carries solar heat upwa
 const sharedGrid = [64, 32, 64];
 function cloudShape(state, [w, h, d]) {
   const plane = w * h;
-  const cloudy = Uint8Array.from({ length: plane * d }, (_, cell) => Number(state[cell * 8 + 1] >= .035));
+  const cloudy = new Uint8Array(plane * d);
+  const profile = new Uint32Array(h);
+  let ice = 0, lowRain = 0;
+  for (let cell = 0; cell < cloudy.length; cell++) {
+    const altitude = h - 1 - Math.floor(cell / w) % h;
+    const offset = cell * 8;
+    if (altitude <= 8 && state[offset + 3] >= .035) lowRain++;
+    if (state[offset + 1] + state[offset + 2] < .035) continue;
+    cloudy[cell] = 1;
+    profile[altitude]++;
+    if (state[offset + 2] > state[offset + 1]) ice++;
+  }
   const visited = new Uint8Array(cloudy.length);
+  const components = [];
   let total = 0, nearEdge = 0, puffs = 0;
   for (let i = 0; i < cloudy.length; i++) {
     if (!cloudy[i] || visited[i]) continue;
@@ -149,9 +161,11 @@ function cloudShape(state, [w, h, d]) {
     }
     const height = top - base + 1;
     const width = Math.max(maxX - minX + 1, maxZ - minZ + 1);
+    const breadth = Math.min(maxX - minX + 1, maxZ - minZ + 1);
+    components.push({ size: queue.length, base, top, width, breadth, margin });
     if (queue.length >= 100 && margin >= 3 && base >= 5 && height >= 5 && width <= 3 * height) puffs++;
   }
-  return { cloudy, total, nearEdge, puffs };
+  return { cloudy, total, nearEdge, puffs, profile, components, ice, lowRain };
 }
 
 for (const seed of [1, 7, 42]) {
@@ -177,9 +191,33 @@ const uniformHeating = cloudShape(simulate(sharedGrid, true, 1, 'cumulus', 360, 
 }), sharedGrid);
 assert.equal(uniformHeating.puffs, 0, 'The same atmosphere with uniform heating forms an inlet bank');
 assert.ok(uniformHeating.nearEdge / uniformHeating.total > .5, 'The uniform-heating bank hugs the boundaries');
-const cirrus = simulate(sharedGrid, true, 1, 'cirrus', 350);
-assert.ok(cirrus.some((value, i) => i % 8 === 2 && value > .035 &&
-  (i >> 3) % 64 >= 4 && (i >> 3) % 64 < 60), 'Cirrus develops ice cloud away from the boundary');
+for (const seed of [1, 7]) {
+  const shape = name => cloudShape(simulate(sharedGrid, true, seed, name, 600), sharedGrid);
+  const stratus = shape('stratus');
+  const sheet = stratus.components.find(component => component.size > stratus.total * .9);
+  assert.ok(sheet && sheet.top <= 10 && sheet.top - sheet.base <= 3 &&
+    Math.max(...stratus.profile) > 1900, `Seed ${seed} should form a broad, continuous low stratus sheet`);
+
+  const stratocumulus = shape('stratocumulus');
+  const lowCells = stratocumulus.components.filter(c => c.size >= 70 && c.top <= 14 && c.width >= 8);
+  assert.ok(lowCells.length >= 2 && Math.max(...stratocumulus.profile) < Math.max(...stratus.profile) * .7,
+    `Seed ${seed} should form multiple low stratocumulus cells with clear gaps`);
+
+  const storm = shape('storm');
+  assert.ok(storm.components.some(c => c.base <= 6 && c.top >= 24 && c.size > 2500),
+    `Seed ${seed} should develop a deep, connected cumulonimbus tower`);
+  assert.ok(storm.ice > 800 && storm.lowRain > 500 &&
+    Math.max(...storm.profile.slice(21, 28)) > Math.max(...storm.profile.slice(11, 17)) * 1.2,
+    `Seed ${seed} should develop a spreading ice anvil and rain below the tower`);
+
+  const cirrus = shape('cirrus');
+  assert.ok(cirrus.total > 250 && cirrus.ice > cirrus.total * .95 && cirrus.lowRain === 0 &&
+    cirrus.components.every(c => c.base >= 24 && c.top - c.base <= 4) &&
+    cirrus.components.some(c => c.width >= 20 && c.width >= c.breadth * 2.5),
+    `Seed ${seed} should produce thin, elongated high ice streaks`);
+}
+const coarseCirrus = cloudShape(simulate([32, 16, 32], true, 1, 'cirrus', 360), [32, 16, 32]);
+assert.ok(coarseCirrus.ice > 20, 'The thin cirrus inlet still resolves at the lowest grid resolution');
 const atmosphere = { moisture: 0, upperMoisture: 0 };
 const retained = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: 0 });
 const exhausted = simulate(dimensions, true, 1, 'storm', 240, { ...atmosphere, drying: .035 });

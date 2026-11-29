@@ -1,5 +1,5 @@
 export const views = ['satellite', 'section'];
-export const weatherParameterCount = 28;
+export const weatherParameterCount = 36;
 export const parameters = {
   windDirection: ['Wind direction', 0, 360, 1, 18, 4, '°'],
   windSpeed: ['Wind speed', 0, 2, .01, .48, .28, ''],
@@ -25,6 +25,11 @@ export const parameters = {
   thermalVariation: ['Ground heating variation', 0, 1, .05, null, 0, ''],
   moistureFalloff: ['Inflow moisture falloff', .6, 2, .05, null, .6, ''],
   convectionFeedback: ['Moist convection feedback', 0, 1, .05, null, 0, ''],
+  inletVariation: ['Inflow patchiness', 0, 1, .05, null, 0, ''],
+  inletWidth: ['Moist inflow width', .15, 1, .05, null, 1, ''],
+  inletRipple: ['Inflow layer height variation', 0, .15, .005, null, 0, ''],
+  thermalScale: ['Heating patch frequency', 3, 12, 1, null, 9, ''],
+  inversionCooling: ['Cooling near the cap', 0, .3, .01, null, 0, ''],
 };
 
 export function cleanParameters(view, raw) {
@@ -109,7 +114,20 @@ export function scenarioParameters(name, volume) {
     cumulus: { moisture: .0225, upperMoisture: .005, moistureHeight: .15, moistureDepth: .08, drying: .002,
       lift: 2.8, thermalVariation: 1, sourceCycle: 7, windSpeed: 1.05, shear: .04,
       cap: .56, temperature: -.05, opacity: 3.5, moistureFalloff: 1.30, convectionFeedback: 1, evaporation: .20 },
-    stratocumulus: { upperMoisture: .033, moistureDepth: .075 },
+    stratus: { moisture: .009, lift: .10, stability: .97, cap: .27, windDirection: 0, windSpeed: .96,
+      shear: .03, upperMoisture: .031, moistureHeight: .24, moistureDepth: .055, inletVariation: .10, inletRipple: .02,
+      drying: .002, opacity: 2.65, rain: 0 },
+    stratocumulus: { moisture: .025, lift: 2.8, cap: .42, stability: .18, thermalVariation: 1,
+      thermalScale: 9, convectionFeedback: 1, windDirection: 0, windSpeed: 1.05, shear: .08,
+      upperMoisture: .006, moistureHeight: .15, moistureDepth: .08, moistureFalloff: 1.25,
+      inversionCooling: .03, temperature: -.17, drying: .001, opacity: 3, rain: 0, sourceCycle: 7 },
+    storm: { moisture: .024, lift: 3, thermalVariation: .68, thermalScale: 4, convectionFeedback: .95,
+      cap: .83, temperature: -.14, windDirection: 0, windSpeed: .50, shear: 1.55,
+      inletWidth: .43, upperMoisture: .012, moistureHeight: .17, moistureDepth: .14,
+      moistureFalloff: 1.25, drying: .002, opacity: 3.2 },
+    cirrus: { windDirection: 0, windSpeed: 1.25, shear: .74, upperMoisture: .033,
+      inletVariation: .95, inletRipple: .05, inletWidth: .90,
+      moistureHeight: .84, moistureDepth: .035, evaporation: .23, drying: .009, opacity: .90 },
   };
   return { ...recipe, windSpeed: Math.max(.72, recipe.windSpeed ?? .72), ...boundary[name] };
 }
@@ -128,11 +146,13 @@ export function weatherWorld(dimensions, sky, seed, scenario) {
     return { state, dimensions };
   }
   if (d > 1) {
-    for (let z = 0; z < d; z++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = ((z * h + y) * w + x) * 8;
+    for (let z = 0; z < d; z++) for (let x = 0; x < w; x++) {
       const patch = smoothNoise(seed, x / w, z / d, 8, true);
-      state[i] = .22 + .065 * patch + .10 * y / (h - 1);
-      state[i + 5] = state[i + 6] = state[i + 7] = .5;
+      for (let y = 0; y < h; y++) {
+        const i = ((z * h + y) * w + x) * 8;
+        state[i] = .22 + .065 * patch + .10 * y / (h - 1);
+        state[i + 5] = state[i + 6] = state[i + 7] = .5;
+      }
     }
     return { state, dimensions };
   }
@@ -181,5 +201,7 @@ export function weatherTick(p, tick, dimensions, sky, stamps, seed = 1) {
     p.condensation, p.evaporation, sky ? p.lift : p.bandStrength, p.gradient ?? 0, p.moistureDepth ?? .075,
     p.stability ?? 0, p.cap ?? 1, p.temperature ?? 0, p.freezing ?? 1, p.shear ?? 0,
     p.rain ?? 0, p.upperMoisture ?? 0, p.moistureHeight ?? .65, p.drying,
-    p.thermalVariation ?? 0, (seed ^ (seed >>> 24)) & 0xffffff, p.moistureFalloff ?? .6, p.convectionFeedback ?? 0);
+    p.thermalVariation ?? 0, (seed ^ (seed >>> 24)) & 0xffffff, p.moistureFalloff ?? .6, p.convectionFeedback ?? 0,
+    p.inletVariation ?? 0, p.inletWidth ?? 1, p.inletRipple ?? 0, p.thermalScale ?? 9,
+    p.inversionCooling ?? 0, 0, 0, 0);
 }

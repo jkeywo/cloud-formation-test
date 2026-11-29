@@ -122,12 +122,27 @@ async function checkBrush(page, touch, shared = false) {
 }
 
 async function previewScenarios(page) {
-  await page.locator('#section').click();
+  await page.locator('#orbit').click();
   await page.locator('#pause').click();
   for (const scenario of ['cumulus', 'stratus', 'stratocumulus', 'storm', 'cirrus']) {
     await selectScenario(page, scenario);
-    await page.waitForFunction(() => cloudFormationTest.settings().tick >= 270);
-    await page.screenshot({ path: 'artifacts/weather-' + scenario + '.png' });
+    await page.waitForFunction(() => cloudFormationTest.settings().tick >= 600);
+    await page.locator('#viewport').screenshot({ path: 'artifacts/weather-' + scenario + '.png' });
+  }
+}
+
+async function checkVolumeResolution(page) {
+  await page.locator('#orbit').click();
+  for (const width of [32, 128, 64]) {
+    await page.locator('#size').selectOption(String(width));
+    assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 0);
+    assert.equal(await page.locator('#dimensions').textContent(), `${width} × ${width} × ${width / 2}`);
+    await page.locator('#step').click();
+    await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
+    assert.deepEqual(await page.evaluate(async () => {
+      const { dimensions, fields } = await cloudFormationTest.snapshot({ full: true });
+      return { dimensions, length: fields.length, valid: fields.every(Number.isFinite) };
+    }), { dimensions: [width, width / 2, width], length: width ** 3 * 4, valid: true });
   }
 }
 
@@ -267,7 +282,12 @@ async function gpu(page, shared = false) {
   if (!shared) await page.locator('#size').selectOption('256');
   for (const view of shared ? ['section'] : ['satellite', 'section']) {
     await page.locator('#' + view).click();
-    if (view === 'section') await selectScenario(page, shared ? 'cumulus' : 'storm');
+    if (view === 'section') await selectScenario(page, 'storm');
+    if (shared) await page.evaluate(() => {
+      cloudFormationTest.setParameter('inletVariation', .35);
+      cloudFormationTest.setParameter('inletRipple', .04);
+      cloudFormationTest.setParameter('inversionCooling', .03);
+    });
     await page.evaluate(() => { window.cpuFixtures = []; });
     for (const backend of ['cpu', 'gpu']) {
       await page.locator('#backend').selectOption(backend);
@@ -337,6 +357,7 @@ async function gpu(page, shared = false) {
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 60);
   await page.locator('#section').click();
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 60);
+  if (shared) await checkVolumeResolution(page);
   for (const size of shared ? [] : [512, 1024]) {
     await page.locator('#size').selectOption(String(size));
     await page.locator('#step').click();
@@ -403,7 +424,10 @@ async function main() {
     });
     await open(page, (volumeTest || volumeTouch || volumeParity || scenarioPreview || cumulusPreview) ? url : url + '?volume=0');
     if (volumeTest && gpuTest) await page.waitForFunction(() => cloudFormationTest.settings().activeBackend === 'gpu');
-    if (volumeTouch) await rotateVolume(page);
+    if (volumeTouch) {
+      await rotateVolume(page);
+      await checkVolumeResolution(page);
+    }
     await (cumulusPreview ? previewCumulus(page) : scenarioPreview ? previewScenarios(page)
       : volumeTouch ? checkBrush(page, true, true) : volumeTest ? volume(page)
       : gpuTest ? gpu(page, volumeParity) : cpu(page));

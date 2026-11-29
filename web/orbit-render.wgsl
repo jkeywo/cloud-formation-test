@@ -47,8 +47,8 @@ fn cloudDetail(position: vec3f) -> f32 {
     }
     var cloud = vec4f(0);
     if (end > start) {
-        let stepSize = (end - start) / 36;
-        for (var i = 0; i < 36; i++) {
+        let stepSize = (end - start) / camera.flags.y;
+        for (var i = 0; i < i32(camera.flags.y); i++) {
             let point = origin + direction * (start + (f32(i) + .5) * stepSize);
             var tex = point / (extent * 2) + .5;
             tex.y = 1 - tex.y;
@@ -64,6 +64,8 @@ fn cloudDetail(position: vec3f) -> f32 {
                 } else { density = 0; }
                 density += water.w * .20;
             }
+            let sideDistance = min(min(tex.x,1 - tex.x),min(tex.z,1 - tex.z));
+            density *= smoothstep(0,.075,sideDistance);
             if (density < .006) { continue; }
             let sunStep = vec3f(-.042,-.065,-.034);
             let lit = textureSampleLevel(volume,interpolator,tex + sunStep,0);
@@ -71,6 +73,7 @@ fn cloudDetail(position: vec3f) -> f32 {
             let shadow = lit.y + lit.z + .65 * (farther.y + farther.z);
             let light = .29 + .71 * exp(-2.4 * shadow);
             var colour = mix(vec3f(.39,.48,.60),mix(vec3f(1,.98,.95),vec3f(.80,.89,1),clamp(water.z * 5,0,1)),light);
+            if (!vapour) { colour = mix(colour,vec3f(.26,.34,.44),clamp(water.w * .20 / max(.02,density),0,1)); }
             if (vapour) { colour = vec3f(.30,.87,.72); }
             let alpha = 1 - exp(-density * camera.eye.w * stepSize * select(10.,5.,vapour));
             cloud += (1 - cloud.a) * vec4f(colour * alpha, alpha);

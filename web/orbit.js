@@ -52,7 +52,7 @@ export function orbitCamera(canvases, enabled, invalidate) {
       zoom = 1;
       invalidate();
     },
-    parameters(width, height, opacity, vapour) {
+    parameters(width, height, opacity, vapour, columns) {
       const s = Math.sin(yaw), c = Math.cos(yaw);
       const y = Math.sin(pitch), r = Math.cos(pitch);
       const scale = 1.52 / zoom;
@@ -61,7 +61,7 @@ export function orbitCamera(canvases, enabled, invalidate) {
         r * s, y, r * c, opacity,
         c, 0, -s, scale * Math.max(1, aspect),
         -s * y, r, -c * y, scale * Math.max(1, 1 / aspect),
-        Number(vapour), 0, 0, 0,
+        Number(vapour), 16 + columns * .3125, 0, 0,
       );
     },
   };
@@ -111,8 +111,8 @@ void main() {
   }
   vec4 cloud = vec4(0);
   if (end > start) {
-    float stepSize = (end - start) / 36.;
-    for (int i = 0; i < 36; i++) {
+    float stepSize = (end - start) / pose[3].y;
+    for (int i = 0; i < int(pose[3].y); i++) {
       vec3 point = origin + direction * (start + (float(i) + .5) * stepSize);
       vec3 tex = point / (extent * 2.) + .5;
       tex.y = 1. - tex.y;
@@ -126,6 +126,8 @@ void main() {
         density = pow(shaped,.78) * 1.75;
       } else if (!vapour) density = 0.;
       if (!vapour) density += water.w * .20;
+      float sideDistance = min(min(tex.x,1. - tex.x),min(tex.z,1. - tex.z));
+      density *= smoothstep(0.,.075,sideDistance);
       if (density < .006) continue;
       vec3 sunStep = vec3(-.042,-.065,-.034);
       vec4 lit = texture(volume,tex + sunStep);
@@ -133,6 +135,7 @@ void main() {
       float shadow = lit.y + lit.z + .65 * (farther.y + farther.z);
       float light = .29 + .71 * exp(-2.4 * shadow);
       vec3 colour = mix(vec3(.39,.48,.60),mix(vec3(1.,.98,.95),vec3(.80,.89,1.),clamp(water.z * 5.,0.,1.)),light);
+      if (!vapour) colour = mix(colour,vec3(.26,.34,.44),clamp(water.w * .20 / max(.02, density),0.,1.));
       if (vapour) colour = vec3(.30,.87,.72);
       float alpha = 1. - exp(-density * pose[0].w * stepSize * (vapour ? 5. : 10.));
       cloud += (1. - cloud.a) * vec4(colour * alpha, alpha);

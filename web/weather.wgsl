@@ -1,6 +1,6 @@
 struct Cell { water: vec4f, air: vec4f }
 struct Brush { position: vec4f, effect: vec4f }
-struct Configuration { data: array<vec4f, 7> }
+struct Configuration { data: array<vec4f, 9> }
 @group(0) @binding(0) var<storage, read> previous: array<Cell>;
 @group(0) @binding(1) var<storage, read_write> next: array<Cell>;
 @group(0) @binding(2) var<storage, read> brushes: array<Brush>;
@@ -84,8 +84,25 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     var vapour = water.x;
     if (!open) { vapour += p(8) * select(forcing * forcing * p(12), ground * (.015 + .985 * forcing), sky) * supply; }
     if (edge && inflow > 0) {
-        let layerFeed = unit(1 - abs(altitude - p(22)) / p(14));
-        let incoming = unit(.15 + p(8) * 24 * (1 - altitude * p(26)) + layerFeed * p(21) * 24);
+        let along = select(f32(x) / f32(dims.x - 1), f32(z) / f32(dims.z - 1),
+            abs(inwardX * p(5)) >= abs(inwardZ * p(6)));
+        var centreHeight = p(22);
+        var wet = 1.;
+        if (p(28) > 0 || p(30) > 0) {
+            let seed = u32(p(25));
+            let variation = groundNoise(along * 7, 1 + altitude * 4 + supply * .55, seed ^ 4321u);
+            wet += p(28) * (unit((variation - .30) * 2.6) - 1);
+            centreHeight += p(30) * (groundNoise(along * 5, 2 + supply * .35, seed ^ 1409u) - .5);
+        }
+        if (p(29) < 1) {
+            let offset = (along - .5) / (p(29) * .5);
+            let plume = unit(1 - offset * offset);
+            wet *= plume * plume;
+        }
+        let layerThickness = max(p(14), .7 / f32(dims.y - 1));
+        let layerFeed = unit(1 - abs(altitude - centreHeight) / layerThickness);
+        let moistAir = .15 + p(8) * 24 * (1 - altitude * p(26)) + layerFeed * p(21) * 24;
+        let incoming = unit(.15 + (moistAir - .15) * wet);
         vapour += unit(inflow * .6) * (incoming - vapour);
     }
     let moistHeight = p(22) + (a.air.w - .5) * .18;
@@ -109,7 +126,7 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
             var heatInput = supply * (.45 + .55 * abs(2 * u - 1) * abs(2 * v - 1));
             if (p(24) > 0) {
                 let seed = u32(p(25));
-                let warmPatch = groundNoise(u * 9,v * 9,seed);
+                let warmPatch = groundNoise(u * p(31),v * p(31),seed);
                 let phase = p(7) + groundNoise(u * 6,v * 6,seed ^ 7369u);
                 let thermalPulse = unit(1 - abs(fract(phase) - .5) * 2);
                 let hot = unit((warmPatch - .50) * 2.85);
@@ -159,7 +176,7 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     var rain = select(0, unit(a.water.w + wx * (nx.w - a.water.w) + .64 * (down.w - a.water.w)), sky);
     let saturation = select(.68 - p(12) * forcing * .30,
         clamp(.78 + p(17) * .16 + select(0,localLift * .14 - max(0,uy) * .36 * p(27),open) - p(13) * altitude * .73
-          - layer * .19 * p(15) + (1 - cap) * .17 + ground * .19, .09, 1), sky);
+          - layer * (.19 * p(15) + select(0,p(32),open)) + (1 - cap) * .17 + ground * .19, .09, 1), sky);
     let excess = vapour - saturation;
     let condensed = max(0, excess) * p(10);
     vapour -= condensed;

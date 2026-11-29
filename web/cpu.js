@@ -109,7 +109,7 @@ export function cpuRenderer(canvas) {
   return {
     orbit(state, world, tick, camera) {
       const [w, h, d] = world.dimensions;
-      if (!packed) {
+      if (packed?.length !== w * h * d * 4) {
         packed = new Uint8Array(w * h * d * 4);
         gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, w, h, d, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       }

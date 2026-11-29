@@ -8,7 +8,7 @@ const key = 'cloud-formation-test.settings.v1';
 const sizes = [256, 512, 1024];
 const volume = new URLSearchParams(location.search).get('volume') !== '0';
 const displayViews = volume ? ['orbit', ...views] : views;
-const volumeDimensions = [64, 32, 64];
+const volumeSizes = [32, 64, 128];
 const stepTime = 1000 / 60;
 const colours = ['#87e0d4', '#88b9fa', '#b6a3f0', '#e6a4cc', '#efbb83', '#cbdc87'];
 const validSeed = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
@@ -21,6 +21,7 @@ function loadSettings() {
       : (views.includes(raw?.view) ? raw.view : 'satellite'),
     backend: raw?.backend === 'gpu' ? 'gpu' : 'cpu',
     size: sizes.includes(raw?.size) ? raw.size : 512,
+    volumeSize: volumeSizes.includes(raw?.volumeSize) ? raw.volumeSize : 64,
     seed: validSeed(raw?.seed) ? raw.seed : 1,
     field: raw?.field === 'vapour' ? 'vapour' : 'cloud',
     slot: Number.isInteger(raw?.slot) && raw.slot >= 0 && raw.slot < 6 ? raw.slot : 0,
@@ -83,7 +84,8 @@ function world() {
   const key = activeView();
   let current = worlds.get(key);
   if (!current) {
-    const dimensions = volume ? volumeDimensions : [settings.size, settings.size, 1];
+    const { volumeSize, size } = settings;
+    const dimensions = volume ? [volumeSize, volumeSize / 2, volumeSize] : [size, size, 1];
     const initial = weatherWorld(dimensions, key === 'section', settings.seed, slot().scenario);
     current = backend === 'gpu'
       ? { tick: 0, dimensions, gpu: gpu.world(initial) }
@@ -111,12 +113,12 @@ function sync() {
     button.setAttribute('aria-pressed', Number(button.dataset.slot) === settings.slot);
   }
   element('backend').value = settings.backend;
-  element('size').value = settings.size;
+  element('size').value = volume ? settings.volumeSize : settings.size;
   element('seed').value = settings.seed;
   element('field').value = settings.field;
-  element('size').disabled = volume;
-  element('grid-label').hidden = volume;
-  element('dimensions').textContent = volume ? '64 × 64 × 32' : `${settings.size} × ${settings.size}`;
+  element('dimensions').textContent = volume
+    ? `${settings.volumeSize} × ${settings.volumeSize} × ${settings.volumeSize / 2}`
+    : `${settings.size} × ${settings.size}`;
   element('view-label').textContent = tools.description();
   const vapour = settings.field === 'vapour';
   element('legend').dataset.vapour = vapour;
@@ -182,13 +184,14 @@ function buildControls() {
   panel.replaceChildren();
   const sky = activeView() === 'section';
   for (const [title, names] of [
-    [volume ? 'Boundary flow' : 'Transport', ['windDirection', 'windSpeed', ...(sky ? ['shear'] : [])]],
+    [volume ? 'Boundary flow' : 'Transport', ['windDirection', 'windSpeed', ...(sky ? ['shear'] : []),
+      ...(volume ? ['inletWidth', 'inletVariation', 'inletRipple'] : [])]],
     ['Formation', sky ? ['moisture', ...(!volume ? ['lift'] : []), 'stability', 'cap', 'temperature', 'freezing',
       'upperMoisture', 'moistureHeight', 'rain'] : ['moisture', 'bandStrength']],
-    ...(volume ? [['Surface energy', ['lift', 'thermalVariation']]] : []),
+    ...(volume ? [['Surface energy', ['lift', 'thermalVariation', 'thermalScale']]] : []),
     ['Inputs and sinks', ['sourceCycle', 'drying']],
     ['Advanced', ['mixing', 'gradient', 'moistureDepth', 'condensation', 'evaporation',
-      ...(volume ? ['moistureFalloff', 'convectionFeedback'] : [])]
+      ...(volume ? ['moistureFalloff', 'convectionFeedback', 'inversionCooling'] : [])]
       .filter(name => Object.hasOwn(preset(), name))],
     ['Appearance', ['opacity']],
   ]) {
@@ -280,8 +283,12 @@ element('backend').onchange = event => {
   if (event.target.value === 'gpu' && !gpu) event.target.disabled = true;
   selectBackend(event.target.value);
 };
+if (volume) {
+  element('size').replaceChildren(...volumeSizes.map(size =>
+    new Option(`${size} × ${size} × ${size / 2}`, size)));
+}
 element('size').onchange = event => {
-  settings.size = Number(event.target.value);
+  settings[volume ? 'volumeSize' : 'size'] = Number(event.target.value);
   resetWorld(true);
   save();
   sync();
@@ -377,7 +384,7 @@ function draw(count) {
   const section = view === 'section';
   const slice = tools.slice(depth);
   const vapour = settings.field === 'vapour';
-  const pose = view === 'orbit' ? camera.parameters(pixelWidth, pixelHeight, p.opacity, vapour) : null;
+  const pose = view === 'orbit' ? camera.parameters(pixelWidth, pixelHeight, p.opacity, vapour, width) : null;
   const display = { opacity: p.opacity, vapour, section, slice, camera: pose };
   const sample = benchmark;
   const completed = () => {
