@@ -1,6 +1,6 @@
 import { addSettingInfo } from './setting-info.js';
-import { cleanDropletParameters, createDropletCpu, dropletConfig, dropletParameters,
-  dropletScenarios, dropletSizes, dropletWorld, rainMass, saturationAt } from './droplet-model.js';
+import { cleanDropletParameters, createDropletCpu, dropletAirLayers, dropletConfig, dropletParameters,
+  dropletScenarios, dropletSizes, dropletStride, dropletWorld, rainMass } from './droplet-model.js';
 
 const element = name => document.getElementById('droplets-' + name);
 const storageKey = 'cloud-formation-test.droplets.v1';
@@ -29,6 +29,7 @@ const width = () => settings.width;
 const height = () => dropletSizes.get(width());
 const visible = () => document.body.dataset.simulation === 'droplets';
 const count = new Intl.NumberFormat();
+const crystalAxes = [[0, 1], [.866, .5], [.866, -.5]];
 
 function sync() {
   element('pause').textContent = paused ? 'Resume' : 'Pause';
@@ -129,14 +130,17 @@ function draw() {
   context.fillStyle = background;
   context.fillRect(0, 0, w, h);
 
+  if (humidityLayer.width !== columns) humidityLayer.width = columns;
+  if (humidityLayer.height !== rows) humidityLayer.height = rows;
+  const haze = humidityContext.createImageData(columns, rows);
   if (settings.vapour) {
-    if (humidityLayer.width !== columns) humidityLayer.width = columns;
-    if (humidityLayer.height !== rows) humidityLayer.height = rows;
     const pixels = humidityContext.createImageData(columns, rows);
+    const layers = dropletAirLayers(rows, settings.parameters);
     for (let y = 0; y < rows; y++) {
-      const saturation = saturationAt(y, rows);
-      for (let offset = y * columns * 4; offset < (y + 1) * columns * 4; offset += 4) {
-        const humidity = state[offset + 1] / saturation;
+      for (let x = 0; x < columns; x++) {
+        const i = y * columns + x;
+        const offset = i * 4;
+        const humidity = state[i * dropletStride + 1] / layers[y].water;
         pixels.data[offset] = humidity >= 1 ? 67 : 37;
         pixels.data[offset + 1] = humidity >= 1 ? 212 : 137;
         pixels.data[offset + 2] = humidity >= 1 ? 176 : 190;
@@ -147,24 +151,45 @@ function draw() {
     context.drawImage(humidityLayer, 0, 0, w, h);
   }
 
-  let liquid = 0, rain = 0;
-  const droplets = new Path2D(), falling = new Path2D(), streaks = new Path2D();
-  for (let offset = 0; offset < state.length; offset += 4) {
+  let liquid = 0, crystals = 0, rain = 0, snow = 0;
+  const droplets = new Path2D(), falling = new Path2D(), streaks = new Path2D(), snowflakes = new Path2D();
+  for (let i = 0; i < state.length / dropletStride; i++) {
+    const offset = i * dropletStride;
+    const mass = state[offset], frozen = state[offset + 4];
     rain += state[offset + 2];
-    const mass = state[offset];
-    if (!mass) continue;
-    liquid++;
-    const i = offset / 4;
+    snow += state[offset + 5];
+    if (!mass && !frozen) continue;
     const x = (i % columns + .5) * dx, y = (Math.floor(i / columns) + .5) * dy;
-    const radius = scale * Math.min(4.6, .65 + Math.cbrt(mass) * .39);
-    const path = mass >= rainMass ? falling : droplets;
-    path.moveTo(x + radius, y);
-    path.arc(x, y, radius, 0, 2 * Math.PI);
-    if (mass >= rainMass) {
-      streaks.moveTo(x, y - radius * 4);
-      streaks.lineTo(x, y);
+    if (mass) {
+      liquid++;
+      const radius = scale * Math.min(4.6, .65 + Math.cbrt(mass) * .39);
+      const path = mass >= rainMass ? falling : droplets;
+      path.moveTo(x + radius, y);
+      path.arc(x, y, radius, 0, 2 * Math.PI);
+      if (mass >= rainMass) {
+        streaks.moveTo(x, y - radius * 4);
+        streaks.lineTo(x, y);
+      } else {
+        const pixel = i * 4;
+        haze.data[pixel] = 188;
+        haze.data[pixel + 1] = 219;
+        haze.data[pixel + 2] = 231;
+        haze.data[pixel + 3] = Math.min(192, 28 + 4 * mass);
+      }
+    }
+    if (frozen) {
+      crystals++;
+      const radius = scale * Math.min(7, .85 + Math.cbrt(frozen) * .76);
+      for (const [ax, ay] of crystalAxes) {
+        snowflakes.moveTo(x - ax * radius, y - ay * radius);
+        snowflakes.lineTo(x + ax * radius, y + ay * radius);
+      }
     }
   }
+  humidityContext.putImageData(haze, 0, 0);
+  context.filter = `blur(${Math.max(dx, dy) * 1.2}px)`;
+  context.drawImage(humidityLayer, 0, 0, w, h);
+  context.filter = 'none';
   context.strokeStyle = '#72d4ff57';
   context.lineWidth = scale * 1.4;
   context.stroke(streaks);
@@ -172,10 +197,15 @@ function draw() {
   context.fill(droplets);
   context.fillStyle = '#71ddff';
   context.fill(falling);
+  context.strokeStyle = '#dce7ff';
+  context.lineWidth = scale * 1.1;
+  context.stroke(snowflakes);
   context.fillStyle = '#9ac3db55';
   context.fillRect(0, h - 2 * scale, w, 2 * scale);
   element('count').textContent = count.format(liquid);
+  element('crystals').textContent = count.format(crystals);
   element('rain').textContent = count.format(rain);
+  element('snow').textContent = count.format(snow);
   element('tick').textContent = count.format(tick);
 }
 
@@ -186,7 +216,7 @@ element('seed').value = settings.seed;
 for (const [name, scenario] of Object.entries(dropletScenarios)) element('scenario').add(new Option(scenario.title, name));
 const sliders = new Map();
 for (const [title, names] of [
-  ['Cloud environment', ['humidity', 'subcloud', 'updraft', 'turbulence', 'supply']],
+  ['Cloud environment', ['humidity', 'subcloud', 'temperature', 'cooling', 'updraft', 'turbulence', 'supply']],
   ['Droplet processes', ['nuclei', 'condensation', 'evaporation', 'coalescence']],
 ]) {
   const group = document.createElement('section');
@@ -195,7 +225,7 @@ for (const [title, names] of [
   heading.textContent = title;
   group.append(heading);
   for (const name of names) {
-    const [caption, min, max] = dropletParameters[name];
+    const [caption, min, max, unit = '%'] = dropletParameters[name];
     const id = 'droplets-' + name;
     const slider = document.createElement('div');
     slider.className = 'slider';
@@ -212,7 +242,7 @@ for (const [title, names] of [
     Object.assign(input, { type: 'range', id, min, max, value: settings.parameters[name] });
     function show() {
       input.value = settings.parameters[name];
-      output.textContent = `${input.value}%`;
+      output.textContent = `${input.value}${unit}`;
       input.setAttribute('aria-valuetext', output.textContent);
     }
     sliders.set(name, show);

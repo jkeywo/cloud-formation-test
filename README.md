@@ -58,9 +58,10 @@ Heating patches and surface wetness evolve by blending seeded noise fields over 
 
 ## Cloud Droplets
 
-Open the **Droplets** tab to explore warm-cloud microphysics in a vertical slice. Each occupied grid cell contains one droplet with its own liquid mass. Local rules grow or evaporate droplets according to relative humidity, move them through updrafts and turbulence, and merge them on contact. Larger drops settle faster. Drops crossing the bottom drain, and the sides wrap. This model uses illustrative grid and time scales and does not simulate ice. [NOAA · Precipitation](https://www.noaa.gov/jetstream/atmosphere/precipitation)
+Open the **Droplets** tab to explore cloud microphysics in a vertical slice. A particle can carry liquid water, ice, or both. Local rules condense or evaporate liquid water, deposit or sublimate ice, and freeze or melt particles in response to temperature. Particles move through updrafts and turbulence and can stick when they collide. Rain and snow settle at different rates. Particles that settle through the bottom are collected, and the sides wrap. The grid, times and mass units are illustrative. [National Weather Service · Winter precipitation](https://www.weather.gov/lmk/winter-precip)
 
-- **Warm rain**, **Suspended cloud**, and **Virga** apply different humidity, airflow and droplet settings. **Vapour overlay** shows local relative humidity, with supersaturation in green. The rain counter reports cumulative liquid mass drained in model units.
+- **Warm rain**, **Suspended cloud**, **Virga**, **Snow**, and **Fog** apply different temperature, humidity, airflow and particle settings. **Surface cooling** can bring ground-level air to saturation and form a shallow layer of liquid droplets. [National Weather Service · Radiation fog](https://www.weather.gov/safety/fog-radiation)
+- **Vapour overlay** shows relative humidity with respect to liquid water, with supersaturation in green. The collection counters report cumulative liquid and ice mass at the bottom in model units.
 - **Pause**, **Step**, **Restart**, **Resolution**, and **Seed** work independently of the Clouds tab. Switching tabs holds the inactive simulation at its current state.
 - WebGPU runs the cell updates on the GPU with a JavaScript CPU fallback. Both backends use the same integer rules and a shared display. Switching backends carries over the most recent completed step.
 

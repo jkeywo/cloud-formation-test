@@ -1,3 +1,5 @@
+import { dropletConfigBytes } from './droplet-model.js';
+
 export async function initDropletGpu(onLost) {
   if (!navigator.gpu) throw new Error('WebGPU is unavailable.');
   const adapter = await navigator.gpu.requestAdapter();
@@ -21,7 +23,7 @@ export async function initDropletGpu(onLost) {
       const buffer = (size, usage) => device.createBuffer({ size, usage });
       const fields = Array.from({ length: 2 }, () =>
         buffer(size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST));
-      const uniform = buffer(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      const uniform = buffer(dropletConfigBytes, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const readback = buffer(size, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
       const groups = fields.map((first, i) => device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),

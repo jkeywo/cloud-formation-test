@@ -6,6 +6,8 @@ const surfaceHeating = ['NASA · Climate and Earth’s Energy Budget', 'https://
 const heatingPatches = ['NOAA Research Library · Surface Heating and Shallow Cumulus', 'https://repository.library.noaa.gov/view/noaa/71503'];
 const parcelAscent = ['NOAA · Atmospheric Stability and Parcel Ascent', 'https://www.noaa.gov/jetstream/upperair/severe-weather'];
 const warmRain = ['NOAA · Precipitation', 'https://www.noaa.gov/jetstream/atmosphere/precipitation'];
+const winterPrecip = ['National Weather Service · Winter precipitation', 'https://www.weather.gov/lmk/winter-precip'];
+const radiationFog = ['National Weather Service · Radiation fog', 'https://www.weather.gov/safety/fog-radiation'];
 const relativeHumidity = ['National Weather Service · Humidity', 'https://www.weather.gov/lmk/humidity'];
 const sunlightScattering = ['NASA · Crepuscular Rays and Light Scattering', 'https://science.nasa.gov/earth/earth-observatory/crepuscular-rays-and-light-scattering-150090/'];
 
@@ -177,7 +179,7 @@ const details = {
   ],
   'droplets-size': [
     'A model grid divides space into cells so the model can track changes at each location.',
-    'Sets the number of cells in the vertical slice. Each cell can hold one liquid droplet. Changing resolution restarts the simulation.',
+    'Sets the number of cells in the vertical slice. Each cell can hold one particle with liquid water, ice, or both. Changing resolution restarts the simulation.',
     ['ECMWF · Grid Point Resolution', 'https://confluence.ecmwf.int/spaces/FUG/pages/673550363/Section+2A.1.1.1+Grid+point+resolution'],
   ],
   'droplets-seed': [
@@ -186,9 +188,9 @@ const details = {
     ['Cloud Formation Lab · Cloud Droplets', 'https://github.com/jkeywo/cloud-formation-test#cloud-droplets'],
   ],
   'droplets-scenario': [
-    'A warm cloud can hold small droplets aloft, produce rain, or produce virga that evaporates before reaching the surface.',
-    'Load scenario applies a set of slider values and restarts the slice. The droplet rules are shared by all scenarios.',
-    ['National Weather Service · Virga', 'https://forecast.weather.gov/glossary.php?word=virga'],
+    'Humidity, temperature and air motion determine whether water forms suspended droplets, rain, snow or fog.',
+    'Load scenario applies a set of slider values and restarts the slice. All five scenarios use the same local rules.',
+    cloudFormation,
   ],
   'droplets-humidity': [
     'When relative humidity exceeds 100%, air is supersaturated and liquid droplets can grow by condensation.',
@@ -197,8 +199,18 @@ const details = {
   ],
   'droplets-subcloud': [
     'Falling droplets evaporate more readily in drier air below the base of a cloud.',
-    'Sets the relative humidity of the surrounding air, including below the cloud. Lower it to see whether rain evaporates before draining.',
+    'Sets the relative humidity of the surrounding air before any surface cooling. Dry air can evaporate rain or sublimate snow.',
     relativeHumidity,
+  ],
+  'droplets-temperature': [
+    'Temperature affects how much vapour saturates the air and whether falling ice melts before reaching the surface.',
+    'Sets the baseline air temperature at the bottom of the slice. The background cools upward, and Surface cooling can cool the lowest part of that profile further.',
+    winterPrecip,
+  ],
+  'droplets-cooling': [
+    'The ground can cool overnight and bring the air just above it to its dew point, forming radiation fog.',
+    'Applies cooling to the lowest quarter of the slice, strongest at the surface. It lowers the saturation threshold while the incoming vapour supply stays the same.',
+    radiationFog,
   ],
   'droplets-updraft': [
     'An updraft can carry small cloud droplets upward. Larger drops fall faster and can overcome it.',
@@ -211,24 +223,24 @@ const details = {
     ['NOAA Research Library · Cloud and Precipitation Microphysics', 'https://repository.library.noaa.gov/view/noaa/54146'],
   ],
   'droplets-nuclei': [
-    'Cloud droplets first form on tiny suspended particles called cloud condensation nuclei.',
-    'Sets the initial seed droplet density and how often new droplets can activate in supersaturated cells.',
-    cloudFormation,
+    'Suspended particles can provide surfaces for droplets or ice crystals to form.',
+    'Sets the initial particle density and how often new droplets or cold ice crystals form in supersaturated cells.',
+    winterPrecip,
   ],
   'droplets-condensation': [
-    'Condensation transfers water from vapour to liquid droplets in supersaturated air.',
-    'Sets how quickly droplets take up excess vapour. The rate is a relative model value.',
-    cloudFormation,
+    'In supersaturated air, vapour can condense onto liquid droplets or deposit directly onto ice crystals.',
+    'Sets how quickly droplets and crystals take up excess vapour. The model uses separate saturation thresholds for liquid water and ice.',
+    winterPrecip,
   ],
   'droplets-evaporation': [
-    'In undersaturated air, liquid droplets lose water back to vapour.',
-    'Sets how quickly a droplet shrinks in dry air. The vapour it releases stays in the cell.',
-    relativeHumidity,
+    'In dry air, liquid water can evaporate and ice can sublimate directly to vapour.',
+    'Sets how quickly droplets and ice crystals shrink in undersaturated cells. The released vapour stays in the cell.',
+    winterPrecip,
   ],
   'droplets-coalescence': [
-    'Colliding droplets sometimes stick together to form a larger drop. This is the main route to rain in warm clouds.',
-    'Sets the chance that two droplets merge on contact. The larger drop carries the combined water mass.',
-    warmRain,
+    'Droplets can coalesce on collision, and ice crystals can stick together to form snowflakes.',
+    'Sets the chance that particles stick when they collide. The combined particle carries the liquid and ice mass of both.',
+    winterPrecip,
   ],
   'droplets-supply': [
     'Clouds exchange air and water vapour with their surroundings as air flows through them.',

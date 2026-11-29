@@ -109,10 +109,10 @@
         </div>
       </header>
       <div id="droplets-viewport">
-        <canvas id="droplets-canvas" aria-label="Vertical slice of cloud droplets and falling rain"></canvas>
+        <canvas id="droplets-canvas" aria-label="Vertical slice of liquid droplets and ice crystals"></canvas>
         <div class="viewport-top"><span class="droplets-view-label">VERTICAL SLICE</span></div>
-        <div class="droplets-key"><span><i></i>Cloud droplet</span><span><i></i>Rain-sized drop</span></div>
       </div>
+      <div class="droplets-key"><span><i></i>Droplet</span><span><i></i>Rain-sized drop</span><span><i></i>Ice crystal</span></div>
       <footer>
         <div class="actions">
           <button id="droplets-pause" disabled>Pause</button>
@@ -121,7 +121,9 @@
         </div>
         <div class="metrics">
           <span><b id="droplets-count">—</b> droplets</span>
-          <span><b id="droplets-rain">—</b> rain mass drained</span>
+          <span><b id="droplets-crystals">—</b> ice crystals</span>
+          <span><b id="droplets-rain">—</b> liquid collected</span>
+          <span><b id="droplets-snow">—</b> snow collected</span>
           <span>Tick <b id="droplets-tick">—</b></span>
         </div>
       </footer>

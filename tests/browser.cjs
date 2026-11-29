@@ -297,7 +297,23 @@ async function checkLighting(page, canvasId) {
   await dialog.getByRole('button', { name: 'Close' }).click();
 
   await toggle.uncheck();
-  assert.ok((await render('restored')).equals(daylight), 'Switching lighting off restores the standard render');
+  const restored = await render('restored');
+  if (!restored.equals(daylight)) {
+    const error = await page.evaluate(async images => {
+      const pixels = async source => {
+        const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(source), c => c.charCodeAt(0))]));
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext('2d');
+        context.drawImage(bitmap, 0, 0);
+        return context.getImageData(0, 0, canvas.width, canvas.height).data;
+      };
+      const [before, after] = await Promise.all(images.map(pixels));
+      if (before.length !== after.length) return Infinity;
+      return before.reduce((sum, value, i) => sum + Math.abs(value - after[i]), 0) / before.length;
+    }, [daylight.toString('base64'), restored.toString('base64')]);
+    // Software and hardware compositors can dither the same colours differently.
+    assert.ok(error < .1, `Switching lighting off restores the standard render (mean pixel error ${error})`);
+  }
   await page.locator('#field').selectOption('vapour');
   assert.equal(await toggle.isVisible(), false);
   await page.locator('#field').selectOption('cloud');
@@ -457,14 +473,28 @@ async function checkDroplets(page, withGpu) {
     await page.waitForFunction(() => dropletFormationTest.snapshot().tick === 18);
   };
   if (withGpu) {
-    await advance();
-    await page.evaluate(() => { window.dropletGpuState = dropletFormationTest.snapshot().state; });
-    await page.locator('#droplets-backend').selectOption('cpu');
-    assert.equal(await page.locator('#droplets-tick').textContent(), '18');
-    await page.locator('#droplets-restart').click();
-    await advance();
-    assert.equal(await page.evaluate(() => dropletFormationTest.snapshot().state.findIndex(
-      (value, i) => value !== window.dropletGpuState[i])), -1, 'Droplet CPU and GPU grid states match exactly');
+    for (const name of ['rain', 'snow', 'fog']) {
+      await page.locator('#droplets-backend').selectOption('gpu');
+      await page.locator('#droplets-scenario').selectOption(name);
+      await page.locator('#droplets-load').click();
+      if (name === 'snow') {
+        assert.equal(await page.locator('#droplets-temperature').inputValue(), '-5');
+        assert.ok(Number(await page.locator('#droplets-crystals').textContent()) > 0);
+      }
+      if (name === 'fog') {
+        assert.equal(await page.locator('#droplets-cooling').inputValue(), '2');
+        assert.equal(await page.locator('#droplets-count').textContent(), '0');
+      }
+      await advance();
+      if (name === 'fog') assert.ok(Number(await page.locator('#droplets-count').textContent()) > 0);
+      await page.evaluate(() => { window.dropletGpuState = dropletFormationTest.snapshot().state; });
+      await page.locator('#droplets-backend').selectOption('cpu');
+      assert.equal(await page.locator('#droplets-tick').textContent(), '18');
+      await page.locator('#droplets-restart').click();
+      await advance();
+      assert.equal(await page.evaluate(() => dropletFormationTest.snapshot().state.findIndex(
+        (value, i) => value !== window.dropletGpuState[i])), -1, name + ' CPU and GPU grid states match exactly');
+    }
     await page.locator('#droplets-backend').selectOption('gpu');
     await page.locator('#droplets-restart:enabled').waitFor();
     await page.evaluate(() => window.testGpuDevice.destroy());
@@ -480,6 +510,10 @@ async function checkDroplets(page, withGpu) {
     const dialog = page.getByRole('dialog', { name: 'Below-cloud humidity' });
     assert.match(await dialog.getByRole('link').getAttribute('href'), /^https:\/\//);
     await dialog.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'About Surface cooling' }).click();
+    const coolingHelp = page.getByRole('dialog', { name: 'Surface cooling' });
+    assert.match(await coolingHelp.getByRole('link').getAttribute('href'), /fog-radiation$/);
+    await coolingHelp.getByRole('button', { name: 'Close' }).click();
     await page.locator('#droplets-vapour').click();
     await page.locator('#droplets-step').click();
     await page.waitForFunction(() => dropletFormationTest.snapshot().tick === 1);

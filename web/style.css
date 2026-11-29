@@ -63,10 +63,11 @@ h2 { font-size: .95rem; letter-spacing: .03em; font-weight: 650; margin: 0 0 12p
   background: #101d2de8; border: 1px solid #33485c; border-radius: 5px;
   padding: 7px 9px; font-size: .75rem; color: #d0e2ef; letter-spacing: .05em;
 }
-.droplets-key { position: absolute; bottom: 14px; left: 14px; display: flex; gap: 12px; pointer-events: none; }
+.droplets-key { display: flex; flex-wrap: wrap; gap: 6px 12px; width: fit-content; margin-top: 8px; }
 .droplets-key span { display: flex; align-items: center; gap: 5px; }
 .droplets-key i { width: 6px; height: 6px; border-radius: 50%; background: #e7f5ff; }
-.droplets-key span + span i { width: 4px; height: 11px; border-radius: 4px; background: #67d4ff; }
+.droplets-key span:nth-child(2) i { width: 4px; height: 11px; border-radius: 4px; background: #67d4ff; }
+.droplets-key span:nth-child(3) i { width: 10px; height: 10px; background: #dce7ff; clip-path: polygon(44% 0,56% 0,56% 38%,91% 17%,97% 28%,62% 50%,97% 72%,91% 83%,56% 62%,56% 100%,44% 100%,44% 62%,9% 83%,3% 72%,38% 50%,3% 28%,9% 17%,44% 38%); }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 canvas { touch-action: none; cursor: crosshair; }
 canvas.orbit-camera { cursor: grab; }
