@@ -22,17 +22,28 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 - The views share one atmosphere. Satellite shows a top-down projection and paints at the selected altitude. Cross-section displays and paints on the selected depth slice. Brush depth controls how far the effect reaches off that plane. Add `?volume=0` to the URL to use the independent 2D worlds and their original grid sizes. In that mode, Satellite supports moisture and dry-air brushes and moisture pins.
 - In **Edge inflow**, drag to apply **Moisture**, **Dry air**, **High pressure**, **Low pressure**, or **Inflow velocity** at the nearest face. **Pin source** makes the selected condition persistent. Choose a source from the list to move or delete it. The independent 2D worlds retain their original tools.
 - **Pause** freezes the simulation. Faint brush marks show pending input. **Step** applies pending input as it advances the simulation. A long queue can span multiple ticks. **Restart** rebuilds the active world from its seed, clears brushes and pins, and keeps the pause state.
-- **Cloud water** displays shaded liquid clouds, cool-toned ice, and rain below the cloud base. **Vapour** displays humidity. Wind direction 0° moves right. In the overhead view, 90° moves towards the bottom of the map. Vertical wind shear changes the east–west wind with altitude.
-- **Boundary flow** sets the direction, speed, and shear of incoming air. Low-level and layered moisture settings define its humidity. Interior horizontal wind comes from the pressure and velocity fields. **Solar ground heating** warms the ground layer, and the warmed air can rise. **Heating and front cycle** sets the period of the time-varying ground heating and incoming pressure. **Dry-air exchange** removes water from the atmosphere. Rain drains at the surface.
+- **Cloud water** displays shaded liquid clouds, cool-toned ice, and rain below the cloud base. **Vapour** displays the model’s moisture field.
 - The six numbered slots autosave parameters and brush settings. **Load scenario** applies its atmospheric conditions to the active slot and restarts the scene. **Reset preset** restores defaults for the active slot. Source positions are session state and are cleared by restart or reload.
+
+### Weather sliders
+
+Heights and layer thicknesses are percentages of the simulated column. Relative strengths and rates represent positions on the model’s control ranges. Cycle durations are in simulation seconds at 60 ticks per second. Each slider shows its effect when focused.
+
+| Controls | Effect in the model |
+| --- | --- |
+| **Wind from**, **Inflow speed**, **Vertical speed shear** | The bearing is measured clockwise from north in the direction the wind comes from. A 270° westerly moves from left to right in Satellite view. Positive shear strengthens the incoming wind with altitude and negative shear weakens it. Pressure gradients drive the interior wind. [National Weather Service wind direction](https://forecast.weather.gov/glossary.php?word=WIND+DIRECTION) |
+| **Solar ground heating**, **Ground evaporation**, **Day–night cycle duration** | Surface heating supplies buoyancy and evaporation supplies vapour. The cycle duration changes how quickly heating varies and preserves the current phase. In **Edge inflow**, the forcing cycle also sets the period of the incoming pressure variations. |
+| **Atmospheric stability**, **Inversion height**, **Cooling near inversion** | Greater stability damps vertical motion. A lower inversion limits the depth of thermals. Independent cooling near the inversion lowers the saturation threshold there, favouring a cloud deck. [National Weather Service boundary layer material](https://www.weather.gov/media/zhu/ZHU_Training_Page/clouds/planetary_boundary_layer/2.4_cloudy_bl.pdf) |
+| **Condensation level**, **Air temperature offset**, **Reference freezing level** | Condensation level sets a lower bound for cloud in 3D. The air still has to saturate above it. Warmer air needs more vapour to saturate and raises the onset of ice formation. The freezing-level control moves the reference height for that transition. |
+| **Condensation rate**, **Cloud evaporation rate**, **Precipitation efficiency** | The first two set how quickly vapour and cloud water change phase. Precipitation efficiency controls the conversion of cloud into falling precipitation. The prescribed condensation level has its own slider. |
 
 ## Cloud scenarios
 
 | Scenario | Try adjusting |
 | --- | --- |
-| Cumulus | The 3D preset brings moist air in low. Seeded surface heating creates thermals that peak at different times. Adjust **Ground heating variation** to compare local thermals with broad heating. **Moist convection feedback** controls cooling in rising air and the heat exchange from condensation and evaporation. |
-| Stratus | A stable inversion forms a continuous deck with a clear air gap above the surface. Adjust the cap to change the deck height. In Edge inflow, the moist layer height also affects where it forms. |
-| Stratocumulus | A shallow cap limits seeded thermals to low cells. Adjust cooling near the cap and ground heating variation to change the gaps. |
+| Cumulus | Seeded surface heating creates thermals that peak at different times. Adjust **Surface heating contrast** to compare local thermals with broad heating. **Moist convection feedback** controls cooling in rising air and the heat exchange from condensation and evaporation. |
+| Stratus | A stable inversion forms a continuous deck with a clear air gap above the surface. Adjust **Inversion height** and **Cooling near inversion** to change where the deck develops. In Edge inflow, the moist-layer altitude also affects where it forms. |
+| Stratocumulus | A shallow inversion limits seeded thermals to low cells. Adjust **Cooling near inversion** and **Surface heating contrast** to change the gaps. |
 | Cumulonimbus | A narrow moist inflow feeds a deep tower. Upper wind spreads the ice canopy and rain falls beneath. |
 | Cirrus | Patchy high-level inflow creates thin ice streaks. Change the inflow layer thickness and shear to vary their shape. |
 

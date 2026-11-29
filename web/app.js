@@ -1,7 +1,8 @@
-import { cleanParameters, parameters, scenarioParameters, scenarios, views, weatherTick, weatherWorld } from './model.js';
+import { cleanParameters, scenarioParameters, scenarios, views, weatherTick, weatherWorld } from './model.js';
 import { cpuRenderer, loadCpu } from './cpu.js';
 import { brushBatch, cleanBrush, setUpBrush } from './brush.js';
 import { orbitCamera } from './orbit.js';
+import { buildWeatherControls } from './controls.js';
 
 const element = id => document.getElementById(id);
 const key = 'cloud-formation-test.settings.v1';
@@ -29,9 +30,10 @@ function loadSettings() {
     slots: colours.map((_, index) => {
       const old = raw?.slots?.[index];
       return {
-        ...Object.fromEntries(views.map(view => [view, cleanParameters(view, old?.[view])])),
+        satellite: cleanParameters('satellite', old?.satellite),
+        section: cleanParameters('section', old?.section, volume ? 'edges' : undefined),
         wrapped: cleanParameters('section', old?.wrapped ?? scenarioParameters(
-          Object.hasOwn(scenarios, old?.scenario) ? old.scenario : 'cumulus', true, true)),
+          Object.hasOwn(scenarios, old?.scenario) ? old.scenario : 'cumulus', true, true), 'wrapped'),
         brush: cleanBrush(old?.brush),
         scenario: Object.hasOwn(scenarios, old?.scenario) ? old.scenario : '',
       };
@@ -43,6 +45,7 @@ const settings = loadSettings();
 const slot = () => settings.slots[settings.slot];
 const activeView = () => volume ? 'section' : settings.view;
 const wrapped = () => volume && settings.worldMode === 'wrapped';
+const volumeMode = () => volume ? settings.worldMode : undefined;
 const presetKey = () => wrapped() ? 'wrapped' : activeView();
 const preset = () => slot()[presetKey()];
 function save() {
@@ -95,6 +98,7 @@ function world() {
     current = backend === 'gpu'
       ? { tick: 0, dimensions, gpu: gpu.world(initial) }
       : { tick: 0, ...initial };
+    current.forcingCycles = 0;
     current.strokes = [];
     current.pins = [];
     worlds.set(key, current);
@@ -180,64 +184,20 @@ function fallback(message) {
 
 function updateParameter(name, value) {
   if (!Object.hasOwn(preset(), name) || !Number.isFinite(value)) return false;
-  slot()[presetKey()] = cleanParameters(activeView(), { ...preset(), [name]: value });
+  const previous = preset();
+  const next = { ...previous, [name]: value };
+  if (volume && name === 'inversionCooling') {
+    next.capCooling = Math.max(0, Math.min(.3, value)) + .19 * previous.stability;
+  }
+  slot()[presetKey()] = cleanParameters(activeView(), next, volumeMode());
   save();
   dirty = true;
   return true;
 }
 
 function buildControls() {
-  const panel = element('controls');
-  panel.replaceChildren();
-  const sky = activeView() === 'section';
-  for (const [title, names] of [
-    ...(!wrapped() ? [[volume ? 'Boundary flow' : 'Transport', ['windDirection', 'windSpeed', ...(sky ? ['shear'] : []),
-      ...(volume ? ['inletWidth', 'inletVariation', 'inletRipple'] : [])]]] : []),
-    ['Formation', sky ? ['stability', 'cap', 'temperature', 'freezing', 'rain',
-      ...(!wrapped() ? ['moisture', ...(!volume ? ['lift'] : []), 'upperMoisture', 'moistureHeight'] : [])]
-      : ['moisture', 'bandStrength']],
-    ...(volume ? [['Surface energy', ['lift', 'thermalVariation', 'thermalScale', ...(wrapped() ? ['moisture', 'sourceCycle'] : [])]]] : []),
-    ...(!wrapped() ? [['Inputs and sinks', ['sourceCycle', 'drying']]] : []),
-    ['Advanced', ['mixing', 'gradient', ...(!wrapped() ? ['moistureDepth'] : []), 'condensation', 'evaporation',
-      ...(volume ? [...(!wrapped() ? ['moistureFalloff'] : []), 'convectionFeedback', 'inversionCooling'] : [])]
-      .filter(name => Object.hasOwn(preset(), name))],
-    ['Appearance', ['opacity']],
-  ]) {
-    const group = document.createElement('section');
-    group.className = 'control-group';
-    const heading = document.createElement('h2');
-    heading.textContent = title;
-    group.append(heading);
-    for (const name of names) {
-      const [labelText, min, max, step, , , unit] = parameters[name];
-      const boundaryLabels = {
-        moisture: 'Low-level inflow moisture', upperMoisture: 'Moisture in inflow layer',
-        moistureHeight: 'Inflow layer altitude', moistureDepth: 'Inflow layer thickness',
-        windDirection: 'Inflow direction', windSpeed: 'Boundary inflow speed', shear: 'Inflow shear',
-        lift: 'Solar ground heating', sourceCycle: 'Heating and front cycle',
-      };
-      const surfaceLabels = { moisture: 'Ground evaporation', sourceCycle: 'Solar cycle' };
-      const caption = (wrapped() && surfaceLabels[name]) || (volume && boundaryLabels[name]) || (sky && name === 'moisture' ? 'Surface moisture'
-        : name === 'lift' ? 'Background lift' : labelText);
-      const label = document.createElement('label');
-      label.className = 'slider';
-      const text = document.createElement('span');
-      text.textContent = caption;
-      const value = document.createElement('output');
-      const input = document.createElement('input');
-      Object.assign(input, { id: name, type: 'range', min, max, step, value: preset()[name] });
-      input.setAttribute('aria-label', caption);
-      value.htmlFor = name;
-      value.textContent = input.value + unit;
-      input.addEventListener('input', () => {
-        updateParameter(name, input.valueAsNumber);
-        value.textContent = input.value + unit;
-      });
-      label.append(text, value, input);
-      group.append(label);
-    }
-    panel.append(group);
-  }
+  buildWeatherControls(element('controls'), { volume, wrapped: wrapped(), sky: activeView() === 'section',
+    preset: preset(), update: updateParameter });
 }
 
 function resetWorld(all) {
@@ -333,8 +293,8 @@ element('pause').onclick = () => {
 element('step').onclick = () => { if (paused) pendingSteps++; };
 element('restart').onclick = () => resetWorld(false);
 element('reset').onclick = () => {
-  settings.slots[settings.slot] = { satellite: cleanParameters('satellite'), section: cleanParameters('section'),
-    wrapped: cleanParameters('section', scenarioParameters('cumulus', true, true)), brush: cleanBrush(), scenario: '' };
+  settings.slots[settings.slot] = { satellite: cleanParameters('satellite'), section: cleanParameters('section', undefined, 'edges'),
+    wrapped: cleanParameters('section', scenarioParameters('cumulus', true, true), 'wrapped'), brush: cleanBrush(), scenario: '' };
   save();
   buildControls();
   dirty = true;
@@ -344,7 +304,7 @@ for (const [id, scenario] of Object.entries(scenarios)) element('scenario').add(
 element('load-scenario').onclick = () => {
   const name = element('scenario').value;
   slot().scenario = name;
-  slot()[volume ? presetKey() : 'section'] = cleanParameters('section', scenarioParameters(name, volume, wrapped()));
+  slot()[volume ? presetKey() : 'section'] = cleanParameters('section', scenarioParameters(name, volume, wrapped()), volumeMode());
   if (!volume) settings.view = 'section';
   save();
   buildControls();
@@ -390,12 +350,13 @@ function draw(count) {
   const p = preset();
   const view = settings.view;
   const [width, height, depth] = current.dimensions;
+  const cycleStep = 1 / (60 * p.sourceCycle);
   let used = 0;
   const ticks = Array.from({ length: count }, (_, index) => {
     const batch = brushBatch(current, used, true);
     used += batch.used;
     return { values: weatherTick(p, current.tick + index, current.dimensions, activeView() === 'section',
-      batch.brush.length / 8, settings.seed, wrapped()), brush: batch.brush };
+      batch.brush.length / 8, settings.seed, wrapped(), current.forcingCycles + index * cycleStep), brush: batch.brush };
   });
   const section = view === 'section';
   const slice = tools.slice(depth);
@@ -435,6 +396,7 @@ function draw(count) {
   if (paused) pendingSteps -= count;
   else debt = Math.max(0, debt - count * stepTime);
   current.tick += count;
+  current.forcingCycles += count * cycleStep;
   if (used) {
     current.strokes.splice(0, used);
     if (paused) tools.renderOverlay();
@@ -450,7 +412,8 @@ window.cloudFormationTest = {
     const worlds = backend === 'gpu' ? gpuWorlds : cpuWorlds;
     const current = worlds.get(activeView());
     return structuredClone({ ...settings, activeBackend: backend, paused, volume, tick: current?.tick ?? 0,
-      pins: current?.pins ?? [], pendingStrokes: current?.strokes.length ?? 0, parameters: preset() });
+      forcingPhase: (current?.forcingCycles ?? 0) % 1, pins: current?.pins ?? [],
+      pendingStrokes: current?.strokes.length ?? 0, parameters: preset() });
   },
   setParameter(name, value) {
     if (!updateParameter(name, value)) return false;

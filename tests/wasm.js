@@ -7,7 +7,10 @@ const wasm = instance.exports;
 function simulate(dimensions, sky, seed, scenario, ticks, change = {}, before, after, wrapped = false) {
   const initial = weatherWorld(dimensions, sky, seed, scenario, wrapped);
   const recipe = scenario ? scenarioParameters(scenario, dimensions[2] > 1, wrapped) : {};
-  const p = cleanParameters(sky ? 'section' : 'satellite', { ...recipe, ...change });
+  const view = sky ? 'section' : 'satellite';
+  const mode = dimensions[2] > 1 ? (wrapped ? 'wrapped' : 'edges') : undefined;
+  const defaults = cleanParameters(view, recipe, mode);
+  const p = cleanParameters(view, { ...defaults, ...change }, mode);
   function state() {
     return new Float32Array(wasm.memory.buffer, wasm.weather_state(), initial.state.length);
   }

@@ -190,6 +190,22 @@ async function checkWrapped(page, parity) {
   assert.ok(await page.locator('#moisture').isVisible());
   assert.equal(await page.locator('#moisture').getAttribute('aria-label'), 'Ground evaporation');
   await selectScenario(page, 'cumulus');
+  const base = page.getByRole('slider', { name: 'Condensation level' });
+  await base.fill('0.4');
+  assert.equal(await base.getAttribute('aria-valuetext'), '40%');
+  await page.getByRole('slider', { name: 'Precipitation efficiency' }).fill('1');
+  assert.equal(await base.inputValue(), '0.4');
+  await selectScenario(page, 'cumulus');
+  await page.locator('#step').click();
+  await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
+  const phase = await page.evaluate(() => cloudFormationTest.settings().forcingPhase);
+  await page.getByRole('slider', { name: 'Day–night cycle duration' }).fill('20');
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().forcingPhase), phase);
+  await page.locator('#step').click();
+  await page.waitForFunction(() => cloudFormationTest.settings().tick === 2);
+  assert.ok(Math.abs(await page.evaluate(() => cloudFormationTest.settings().forcingPhase) - phase - 1 / 1200) < 1e-9,
+    'Changing cycle duration changes its rate without jumping to a new phase');
+  await selectScenario(page, 'cumulus');
   await page.locator('#step').click();
   await page.waitForFunction(() => cloudFormationTest.settings().tick === 1);
   assert.ok(await page.evaluate(async () => {
@@ -230,6 +246,13 @@ async function checkWrapped(page, parity) {
   await page.locator('#world-mode').selectOption('edges');
   assert.ok(await page.locator('#brush-tool').isVisible());
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().tick), 0);
+  const wind = page.getByRole('slider', { name: 'Wind from' });
+  await wind.fill('360');
+  assert.equal(await wind.getAttribute('aria-valuetext'), '360° N');
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().parameters.windDirection), 90);
+  await wind.fill('270');
+  assert.equal(await wind.getAttribute('aria-valuetext'), '270° W');
+  assert.equal(await page.evaluate(() => cloudFormationTest.settings().parameters.windDirection), 0);
 }
 
 async function rotateVolume(page) {

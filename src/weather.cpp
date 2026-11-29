@@ -1,3 +1,5 @@
+#include <cmath>
+
 namespace {
 // The volume stores heat, pressure and two horizontal velocities in the four air
 // channels. The independent 2D worlds retain their original source fields.
@@ -13,7 +15,6 @@ int side;
 float min(float a, float b) { return a < b ? a : b; }
 float max(float a, float b) { return a > b ? a : b; }
 float clamp(float x, float lo = 0, float hi = 1) { return min(max(x, lo), hi); }
-float abs(float x) { return x < 0 ? -x : x; }
 int limit(int x, int hi) { return x < 0 ? 0 : (x > hi ? hi : x); }
 float mix(float a, float b, float t) { return a + (b - a) * t; }
 float ground_hash(unsigned x, unsigned z, unsigned seed) {
@@ -62,14 +63,8 @@ void weather_tick() {
         w * h * d > capacity || stamps < 0 || stamps > 128 ||
         (w & (w - 1)) || (h & (h - 1)) || (d & (d - 1))) return;
     const float xscale = w / 256.0f, yscale = h / 128.0f;
-    // A warm mixed layer holds water as vapour. Inversion cooling can put the
-    // first condensation higher, just below the cap.
-    const float mixedLayerTop = .14f + .08f * (1 - p[15]) - .09f * p[20] + .05f * p[17];
-    const float inversionBase = p[16] - .13f;
-    const float cloudBase = wrapped
-        ? mix(mixedLayerTop, max(mixedLayerTop, inversionBase), clamp((p[32] - .10f) * 8))
-        : .045f;
-    const float legacyBase = .095f + .18f * (1 - p[15]) * (1 - p[20] * .5f);
+    const float warmLayerTop = .095f + .162f * (1 - p[15]);
+    const float windSpeed = std::sqrt(p[5] * p[5] + p[6] * p[6]);
     const auto* old = states[side];
     auto* next = states[side ^ 1];
     auto id = [=](int x, int y, int z) {
@@ -79,12 +74,18 @@ void weather_tick() {
     for (int z = 0; z < d; ++z) for (int y = 0; y < h; ++y) {
         const float altitude = 1.0f - float(y) / (h - 1);
         const float layerStep = 11.f / float(h - 1);
-        const float layer = sky ? max(0, 1 - abs(altitude - p[16]) * 8) : 0;
+        const float layer = sky ? max(0, 1 - std::abs(altitude - p[16]) * 8) : 0;
         const float cap = sky ? clamp((p[16] - altitude) * 11 + 0.45f) : 1;
         const float legacyX = clamp((p[5] + p[19] * altitude * float(sky)) * xscale, -.8f, .8f);
         const float cold = sky ? clamp((altitude - p[18] - p[17] * .19f) * 7) : 0;
-        const float cloudLayer = open && sky ? clamp((altitude - cloudBase) * 24) : 1.f;
-        const float warmAir = sky ? clamp((legacyBase - altitude) * 17) : 0;
+        const float cloudLayer = open && sky ? clamp((altitude - p[35]) * 24) : 1.f;
+        const float warmAir = sky && !wrapped ? clamp((warmLayerTop - altitude) * 17) : 0;
+        const float requestedWind = windSpeed * max(0, 1 + p[19] * altitude);
+        // Compress strong winds for stable advection while preserving their direction.
+        const float excessWind = max(0, requestedWind - .75f);
+        const float windScale = (min(.75f, requestedWind) + .15f * excessWind / (.15f + excessWind))
+            / max(.001f, windSpeed);
+        const float windX = p[5] * windScale, windZ = p[6] * windScale;
         for (int x = 0; x < w; ++x) {
             const int i = (z * h + y) * w + x;
             const Cell a = old[i];
@@ -104,7 +105,7 @@ void weather_tick() {
             const Cell down = old[id(x, y - 1, z)];
             const float forcing = a.forcing;
             const float cycle = 1 + p[7] + (open ? 0.f : a.phase) - altitude * .32f * float(sky);
-            const float pulse = clamp(1 - abs(cycle - int(cycle) - .5f) * 2);
+            const float pulse = clamp(1 - std::abs(cycle - int(cycle) - .5f) * 2);
             const float supply = .12f + .88f * pulse * pulse;
             const float thermal = max(0, a.v - .32f) * (1 - p[15]) * (0.45f + forcing) * 1.8f;
             const float legacyLift = sky ? (p[12] * forcing * (.95f - .40f * altitude) * (.24f + .70f * pulse)
@@ -114,7 +115,7 @@ void weather_tick() {
             const float uy = clamp(open ? buoyancy : (sky ? legacyLift * yscale : -p[6] * xscale), -.65f, .65f);
             const Cell ny = uy >= 0 ? up : down;
             const float mix = p[9] * .18f;
-            const float wx = abs(ux) * .55f, wy = abs(uy) * .62f, wz = abs(uz) * .45f;
+            const float wx = std::abs(ux) * .55f, wy = std::abs(uy) * .62f, wz = std::abs(uz) * .45f;
             auto transport = [&](float Cell::*value) {
                 const float at = a.*value;
                 return at + wx * (nx.*value - at) + wy * (ny.*value - at) + wz * (nz.*value - at)
@@ -155,7 +156,7 @@ void weather_tick() {
             if (!open) vapour += p[8] * (sky ? ground * (.015f + .985f * forcing) :
                 forcing * forcing * p[12]) * supply;
             if (edge && inflow > 0) {
-                const float along = abs(inwardX * p[5]) >= abs(inwardZ * p[6])
+                const float along = std::abs(inwardX * p[5]) >= std::abs(inwardZ * p[6])
                     ? float(z) / (d - 1) : float(x) / (w - 1);
                 float centreHeight = p[22], wet = 1;
                 if (p[28] > 0 || p[30] > 0) {
@@ -170,25 +171,25 @@ void weather_tick() {
                     wet *= plume * plume;
                 }
                 const float layerThickness = max(p[14], .7f / (h - 1));
-                const float layerFeed = clamp(1 - abs(altitude - centreHeight) / layerThickness);
-                const float moistAir = .15f + p[8] * 24 * (1 - altitude * p[26]) + layerFeed * p[21] * 24;
+                const float layerFeed = clamp(1 - std::abs(altitude - centreHeight) / layerThickness);
+                const float moistAir = .15f + p[8] * 24 * max(0, 1 - altitude * p[26]) + layerFeed * p[21] * 24;
                 const float incoming = clamp(.15f + (moistAir - .15f) * wet);
                 vapour += clamp(inflow * .6f) * (incoming - vapour);
             }
             const float moistHeight = p[22] + (a.layerOffset - .5f) * .18f;
-            if (sky && !open) vapour += p[21] * clamp(1 - abs(altitude - moistHeight) / p[14]) * forcing * supply;
+            if (sky && !open) vapour += p[21] * clamp(1 - std::abs(altitude - moistHeight) / p[14]) * forcing * supply;
             const float exchange = wrapped ? 0 : p[23] * (.35f + .65f * (1 - forcing)) * (1 + a.rain);
             vapour -= exchange * max(0, vapour - .16f);
             float localLift = open ? transport(&Cell::lift) * .988f : a.lift * .965f;
             if (open && y == h - 1) {
                 float heatInput = wrapped ? supply * .68f :
-                    supply * (.45f + .55f * abs(2.f * x / (w - 1) - 1) * abs(2.f * z / (d - 1) - 1));
+                    supply * (.45f + .55f * std::abs(2.f * x / (w - 1) - 1) * std::abs(2.f * z / (d - 1) - 1));
                 const float u = float(x) / (wrapped ? w : w - 1), v = float(z) / (wrapped ? d : d - 1);
                 const auto seed = unsigned(p[25]);
                 if (p[24] > 0) {
                     const float patch = evolving_noise(u * p[31], v * p[31], seed, wrapped ? unsigned(p[31]) : 0, p[34], .28f);
                     const float phase = p[7] + evolving_noise(u * 6, v * 6, seed ^ 7369u, wrapped ? 6 : 0, p[34], .22f);
-                    const float thermalPulse = clamp(1 - abs(phase - int(phase) - .5f) * 2);
+                    const float thermalPulse = clamp(1 - std::abs(phase - int(phase) - .5f) * 2);
                     const float hot = clamp((patch - .50f) * 2.85f);
                     const float inland = wrapped ? 1 : clamp(min(min(u, 1 - u), min(v, 1 - v)) * 9);
                     heatInput += p[24] * (hot * hot * thermalPulse * inland * 2.3f - heatInput);
@@ -211,14 +212,14 @@ void weather_tick() {
                 if (inflow > 0) pressure += (.5f + clamp(inflow) * .26f * supply - pressure) * .10f;
                 vx += (left.forcing - right.forcing) * .15f + (.5f - vx) * .012f;
                 vz += (near.forcing - far.forcing) * .15f + (.5f - vz) * .012f;
-                if (sides && edgeX) vx += (.5f + clamp(p[5] + p[19] * altitude * abs(p[5]), -.85f, .85f) * .45f - vx) * .11f;
-                if (sides && edgeZ) vz += (.5f + clamp(p[6], -.85f, .85f) * .45f - vz) * .11f;
+                if (sides && edgeX) vx += (.5f + windX * .45f - vx) * .11f;
+                if (sides && edgeZ) vz += (.5f + windZ * .45f - vz) * .11f;
             }
             for (int j = 0; j < stamps && (!open || edge); ++j) {
                 const Brush b = brushes[j];
-                float dx = abs((x + .5f) / w - b.x);
-                float dy = abs((y + .5f) / h - b.y);
-                float dz = abs((z + .5f) / d - b.z);
+                float dx = std::abs((x + .5f) / w - b.x);
+                float dy = std::abs((y + .5f) / h - b.y);
+                float dz = std::abs((z + .5f) / d - b.z);
                 if (!open) dx = min(dx, 1 - dx);
                 if (!sky) dy = min(dy, 1 - dy);
                 if (!open) dz = 0;
@@ -244,7 +245,7 @@ void weather_tick() {
             const float heatEffect = open ? localLift * .14f - max(0, uy) * .36f * p[27] : 0;
             const float inversionWarmth = wrapped ? .24f + .08f * p[24] : .17f;
             const float saturation = sky ? clamp(.78f + p[17] * .16f + heatEffect - p[13] * altitude * .73f
-                - layer * (.19f * p[15] + (open ? p[32] : 0)) + (1 - cap) * inversionWarmth + ground * .19f, .09f, 1.f)
+                - layer * (open ? p[32] : .19f * p[15]) + (1 - cap) * inversionWarmth + ground * .19f, .09f, 1.f)
                 : .68f - p[12] * forcing * .30f;
             const float excess = vapour - saturation;
             const float condensed = max(0, excess) * p[10] * cloudLayer;

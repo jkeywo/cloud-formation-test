@@ -1,45 +1,61 @@
 export const views = ['satellite', 'section'];
 export const weatherParameterCount = 36;
+// Minimum, maximum, increment, satellite default, section default, display unit.
 export const parameters = {
-  windDirection: ['Wind direction', 0, 360, 1, 18, 4, '°'],
-  windSpeed: ['Wind speed', 0, 2, .01, .48, .28, ''],
-  moisture: ['Moisture input', 0, .025, .0005, .0065, .018, ''],
-  mixing: ['Mixing', 0, .3, .005, .035, .025, ''],
-  condensation: ['Condensation', 0, 1, .01, .14, .18, ''],
-  evaporation: ['Evaporation', 0, 1, .01, .09, .12, ''],
-  bandStrength: ['Band strength', 0, 1, .01, .83, null, ''],
-  lift: ['Lift', 0, 3, .01, null, 1.65, ''],
-  gradient: ['Saturation gradient', 0, .75, .01, null, .70, ''],
-  opacity: ['Cloud opacity', .25, 4, .05, 2, 2.25, '×'],
-  stability: ['Stability', 0, 1, .01, null, .40, ''],
-  cap: ['Cap height', .15, 1, .01, null, .72, ''],
-  temperature: ['Temperature offset', -1, 1, .01, null, 0, ''],
-  freezing: ['Freezing height', .1, 1, .01, null, .65, ''],
-  shear: ['Vertical wind shear', -2, 2, .05, null, .35, ''],
-  rain: ['Rain formation', 0, 1, .01, null, .35, ''],
-  upperMoisture: ['Layer moisture', 0, .04, .0005, null, 0, ''],
-  moistureHeight: ['Moist layer height', .15, .95, .01, null, .65, ''],
-  moistureDepth: ['Moist layer thickness', .025, .18, .005, null, .075, ''],
-  sourceCycle: ['Source cycle (seconds)', 2, 30, 1, 8, 8, ' s'],
-  drying: ['Dry-air exchange', 0, .04, .001, .004, .006, ''],
-  thermalVariation: ['Ground heating variation', 0, 1, .05, null, 0, ''],
-  moistureFalloff: ['Inflow moisture falloff', .6, 2, .05, null, .6, ''],
-  convectionFeedback: ['Moist convection feedback', 0, 1, .05, null, 0, ''],
-  inletVariation: ['Inflow patchiness', 0, 1, .05, null, 0, ''],
-  inletWidth: ['Moist inflow width', .15, 1, .05, null, 1, ''],
-  inletRipple: ['Inflow layer height variation', 0, .15, .005, null, 0, ''],
-  thermalScale: ['Heating patch frequency', 3, 12, 1, null, 9, ''],
-  inversionCooling: ['Cooling near the cap', 0, .3, .01, null, 0, ''],
+  windDirection: [0, 360, 1, 18, 4, '°'],
+  windSpeed: [0, 2, .01, .48, .28, ''],
+  moisture: [0, .025, .0005, .0065, .018, ''],
+  mixing: [0, .3, .005, .035, .025, ''],
+  condensation: [0, 1, .01, .14, .18, ''],
+  evaporation: [0, 1, .01, .09, .12, ''],
+  bandStrength: [0, 1, .01, .83, null, ''],
+  lift: [0, 3, .01, null, 1.65, ''],
+  gradient: [0, .75, .01, null, .70, ''],
+  opacity: [.25, 4, .05, 2, 2.25, '×'],
+  stability: [0, 1, .01, null, .40, ''],
+  cap: [.15, 1, .01, null, .72, ''],
+  temperature: [-1, 1, .01, null, 0, ''],
+  freezing: [.1, 1, .01, null, .65, ''],
+  shear: [-2, 2, .05, null, .35, ''],
+  rain: [0, 1, .01, null, .35, ''],
+  upperMoisture: [0, .04, .0005, null, 0, ''],
+  moistureHeight: [.15, .95, .01, null, .65, ''],
+  moistureDepth: [.025, .18, .005, null, .075, ''],
+  sourceCycle: [2, 30, 1, 8, 8, ' s'],
+  drying: [0, .04, .001, .004, .006, ''],
+  thermalVariation: [0, 1, .05, null, 0, ''],
+  moistureFalloff: [.6, 2, .05, null, .6, ''],
+  convectionFeedback: [0, 1, .05, null, 0, ''],
+  inletVariation: [0, 1, .05, null, 0, ''],
+  inletWidth: [.15, 1, .05, null, 1, ''],
+  inletRipple: [0, .15, .005, null, 0, ''],
+  thermalScale: [3, 12, 1, null, 9, ''],
+  inversionCooling: [0, .3, .01, null, 0, ''],
+  capCooling: [0, .5, .005, null, 0, ''],
+  cloudBase: [.025, .8, .005, null, .045, ''],
 };
 
-export function cleanParameters(view, raw) {
-  return Object.fromEntries(Object.entries(parameters).flatMap(([key, schema]) => {
-    const [, min, max, step] = schema;
-    const fallback = schema[view === 'satellite' ? 4 : 5];
+export function cleanParameters(view, raw, volumeMode) {
+  function clean(key, value, fallback) {
+    const [min, max, step] = parameters[key];
+    const bounded = Math.min(max, Math.max(min, Number.isFinite(value) ? value : fallback));
+    return Number((min + Math.round((bounded - min) / step) * step).toFixed(5));
+  }
+  const values = Object.fromEntries(Object.entries(parameters).flatMap(([key, schema]) => {
+    if (key === 'capCooling' || key === 'cloudBase') return [];
+    const fallback = schema[view === 'satellite' ? 3 : 4];
     if (fallback === null) return [];
-    const value = Number.isFinite(raw?.[key]) ? Math.min(max, Math.max(min, raw[key])) : fallback;
-    return [[key, Number((min + Math.round((value - min) / step) * step).toFixed(5))]];
+    return [[key, clean(key, raw?.[key], fallback)]];
   }));
+  if (volumeMode || (view === 'section' && (Number.isFinite(raw?.capCooling) || Number.isFinite(raw?.cloudBase)))) {
+    // Adopt existing preset and saved-slot values the first time these controls are used.
+    values.capCooling = clean('capCooling', raw?.capCooling, values.inversionCooling + .19 * values.stability);
+    const mixedLayerTop = .14 + .08 * (1 - values.stability) - .09 * values.rain + .05 * values.temperature;
+    const inversionInfluence = Math.min(1, Math.max(0, (values.inversionCooling - .10) * 8));
+    const wrappedBase = mixedLayerTop + Math.max(0, values.cap - .13 - mixedLayerTop) * inversionInfluence;
+    values.cloudBase = clean('cloudBase', raw?.cloudBase, volumeMode === 'wrapped' ? wrappedBase : .045);
+  }
+  return values;
 }
 
 function smoothNoise(seed, x, y, frequency, wrapY) {
@@ -209,14 +225,14 @@ export function weatherWorld(dimensions, sky, seed, scenario, wrapped = false) {
   return { state, dimensions };
 }
 
-export function weatherTick(p, tick, dimensions, sky, stamps, seed = 1, wrapped = false) {
+export function weatherTick(p, tick, dimensions, sky, stamps, seed = 1, wrapped = false, cycle = tick / (60 * p.sourceCycle)) {
   const angle = p.windDirection * Math.PI / 180;
   return Float32Array.of(...dimensions, Number(sky), stamps, p.windSpeed * Math.cos(angle),
-    p.windSpeed * Math.sin(angle), (tick / (60 * p.sourceCycle)) % 1, p.moisture, p.mixing,
+    p.windSpeed * Math.sin(angle), cycle % 1, p.moisture, p.mixing,
     p.condensation, p.evaporation, sky ? p.lift : p.bandStrength, p.gradient ?? 0, p.moistureDepth ?? .075,
     p.stability ?? 0, p.cap ?? 1, p.temperature ?? 0, p.freezing ?? 1, p.shear ?? 0,
     p.rain ?? 0, p.upperMoisture ?? 0, p.moistureHeight ?? .65, p.drying,
     p.thermalVariation ?? 0, (seed ^ (seed >>> 24)) & 0xffffff, p.moistureFalloff ?? .6, p.convectionFeedback ?? 0,
     p.inletVariation ?? 0, p.inletWidth ?? 1, p.inletRipple ?? 0, p.thermalScale ?? 9,
-    p.inversionCooling ?? 0, Number(wrapped), tick / (180 * p.sourceCycle), 0);
+    p.capCooling ?? 0, Number(wrapped), cycle / 3, p.cloudBase ?? .045);
 }

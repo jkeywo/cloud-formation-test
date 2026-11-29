@@ -75,7 +75,11 @@ export function setUpBrush({ current, preference, save, view, volume, wrapped, r
       option.disabled = !volume;
     }
     element('brush-tool').value = options.kind;
-    for (const name of ['size', 'strength', 'depth']) element('brush-' + name).value = options[name];
+    for (const name of ['size', 'strength', 'depth']) {
+      const slider = element('brush-' + name);
+      slider.value = options[name];
+      slider.setAttribute('aria-valuetext', `${options[name]}%`);
+    }
     element('edit-slice').hidden = !orbit;
     element('edit-slice').textContent = inspect ? 'Inspect a slice' : 'Edit a slice';
     element('reset-camera').hidden = !orbit;
@@ -83,6 +87,7 @@ export function setUpBrush({ current, preference, save, view, volume, wrapped, r
     element('slice-label').hidden = !volume || orbit;
     element('depth-label').hidden = !volume || orbit;
     element('brush-slice').value = slices[view()] ?? 50;
+    element('brush-slice').setAttribute('aria-valuetext', `${slices[view()] ?? 50}%`);
     element('slice-title').textContent = view() === 'satellite'
       ? `Altitude ${slices.satellite}%` : `Slice ${slices.section}%`;
     element('pin-tool').disabled = orbit || !entry || pins.length === pinLimit;

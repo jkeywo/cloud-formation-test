@@ -88,6 +88,10 @@ aside label { font-size: .875rem; }
 .slider { display: grid; grid-template-columns: 1fr auto; margin-bottom: 10px; gap: 4px; }
 .slider output { color: var(--accent); font: .8125rem ui-monospace, monospace; }
 .slider input { grid-column: 1 / -1; width: 100%; height: 20px; margin: 0; accent-color: var(--accent); }
+.control-scale, .slider-help { color: var(--muted); font-size: .8125rem; }
+.control-scale { margin: 0; }
+.slider-help { display: none; grid-column: 1 / -1; }
+.slider:focus-within .slider-help { display: block; }
 @media (max-width: 760px) {
   body { grid-template-columns: 38px minmax(0, 1fr) 205px; }
   main { padding: 16px 10px; }

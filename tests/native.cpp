@@ -39,6 +39,7 @@ float* reset(int layers, bool sky) {
     p[18] = .6f;
     p[29] = 1;
     p[31] = 9;
+    p[35] = .045f;
     if (layers > 1) for (int z = 0; z < layers; ++z) for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) cell(x, y, z)[5] = cell(x, y, z)[6] = cell(x, y, z)[7] = .5f;
     return p;
@@ -121,6 +122,7 @@ int main() {
     p = reset(depth, true);
     p[33] = 1;
     p[10] = .5f;
+    p[35] = .15f;
     cell(3, height - 1, 1)[0] = 1.8f;
     cell(3, height - 1, 1)[1] = .3f;
     cell(3, height - 1, 1)[2] = .2f;
@@ -129,6 +131,63 @@ int main() {
     check(cell(3, height - 1, 1)[1] == 0 && cell(3, height - 1, 1)[2] == 0 &&
           cell(3, height - 1, 1)[0] > 1.8f && cell(3, height - 4, 1)[1] > .2f,
           "Moist air forms cloud aloft and near-surface condensate returns to vapour");
+
+    auto cloudProfile = [](float base, float rainEfficiency, float inversionCooling) {
+        auto* params = reset(depth, true);
+        params[10] = 1;
+        params[16] = 4.f / 7;
+        params[20] = rainEfficiency;
+        params[32] = inversionCooling;
+        params[33] = 1;
+        params[35] = base;
+        cell(3, 3, 1)[0] = 1.8f;
+        cell(3, 6, 1)[0] = 1.8f;
+        weather_tick();
+        return std::array{cell(3, 3, 1)[1], cell(3, 3, 1)[3], cell(3, 6, 1)[1]};
+    };
+    const auto fair = cloudProfile(.20f, 0, 0);
+    const auto rainy = cloudProfile(.20f, 1, 0);
+    const auto raised = cloudProfile(.65f, 0, 0);
+    const auto cooled = cloudProfile(.20f, 0, .30f);
+    check(fair[0] > .5f && raised[0] == 0, "A higher condensation level moves the lowest possible cloud base up");
+    check(rainy[1] > fair[1] && rainy[0] < fair[0] && rainy[2] == 0,
+          "Higher precipitation efficiency makes rain without lowering the cloud base");
+    check(cooled[0] > fair[0] + .2f && cooled[2] == 0, "Cooling near the inversion aids condensation without lowering the base");
+
+    auto boundaryWind = [](float speed, float shear) {
+        auto* params = reset(depth, true);
+        params[5] = .6f * speed;
+        params[6] = -.8f * speed;
+        params[19] = shear;
+        weather_tick();
+        return std::array{cell(0, 0, 1)[6] - .5f, .5f - cell(3, 0, depth - 1)[7],
+            cell(0, height - 1, 1)[6] - .5f};
+    };
+    const auto stillShear = boundaryWind(.4f, 0);
+    const auto positiveShear = boundaryWind(.4f, 1);
+    const auto negativeShear = boundaryWind(.4f, -.5f);
+    check(positiveShear[0] > stillShear[0] && positiveShear[1] > stillShear[1] &&
+          negativeShear[0] < stillShear[0] && negativeShear[1] < stillShear[1] &&
+          positiveShear[2] == stillShear[2],
+          "Speed shear changes both wind components aloft while preserving the surface wind");
+    const auto strong = boundaryWind(1.3f, .5f);
+    const auto stronger = boundaryWind(1.9f, .5f);
+    check(stronger[0] > strong[0] && stronger[1] > strong[1] &&
+          std::abs(stronger[0] * .8f - stronger[1] * .6f) < 1e-6f,
+          "Strong boundary winds still respond to speed and keep their bearing");
+
+    auto inletHumidity = [](float lowerHumidity) {
+        auto* params = reset(depth, true);
+        params[5] = .6f;
+        params[8] = lowerHumidity;
+        params[26] = 1.5f;
+        weather_tick();
+        return std::array{cell(0, height - 1, 1)[0], cell(0, 0, 1)[0]};
+    };
+    const auto dryInflow = inletHumidity(0);
+    const auto moistInflow = inletHumidity(.02f);
+    check(moistInflow[0] > dryInflow[0] && moistInflow[1] == dryInflow[1],
+          "Higher low-level humidity moistens incoming air without drying out the upper boundary");
 
     p = reset(depth, true);
     p[33] = 1;

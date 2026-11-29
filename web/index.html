@@ -72,8 +72,10 @@
         <option value="3">Inflow velocity</option>
         <option value="4">Low pressure</option>
       </select></label>
-      <label class="brush-range">Size <input id="brush-size" type="range" min="2" max="24" step="1"></label>
-      <label class="brush-range">Strength <input id="brush-strength" type="range" min="5" max="100" step="5"></label>
+      <label class="brush-range" title="Radius of the affected area as a percentage of the view">Brush radius
+        <input id="brush-size" type="range" min="2" max="24" step="1"></label>
+      <label class="brush-range" title="Relative intensity of the selected input">Brush strength
+        <input id="brush-strength" type="range" min="5" max="100" step="5"></label>
       <label id="depth-label" class="brush-range" hidden>Brush depth
         <input id="brush-depth" type="range" min="3" max="50" step="1"></label>
       <button id="pin-tool" aria-pressed="false">Pin source</button>

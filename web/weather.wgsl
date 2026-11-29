@@ -147,7 +147,7 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
         }
         let layerThickness = max(p(14), .7 / f32(dims.y - 1));
         let layerFeed = unit(1 - abs(altitude - centreHeight) / layerThickness);
-        let moistAir = .15 + p(8) * 24 * (1 - altitude * p(26)) + layerFeed * p(21) * 24;
+        let moistAir = .15 + p(8) * 24 * max(0, 1 - altitude * p(26)) + layerFeed * p(21) * 24;
         let incoming = unit(.15 + (moistAir - .15) * wet);
         vapour += unit(inflow * .6) * (incoming - vapour);
     }
@@ -194,8 +194,16 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
         if (inflow > 0) { pressure += (.5 + unit(inflow) * .26 * supply - pressure) * .10; }
         vx += (left.y - right.y) * .15 + (.5 - vx) * .012;
         vz += (near.y - far.y) * .15 + (.5 - vz) * .012;
-        if (sides && edgeX) { vx += (.5 + clamp(p(5) + p(19) * altitude * abs(p(5)), -.85, .85) * .45 - vx) * .11; }
-        if (sides && edgeZ) { vz += (.5 + clamp(p(6), -.85, .85) * .45 - vz) * .11; }
+        if (edge) {
+            let baseWind = vec2f(p(5), p(6));
+            let windSpeed = length(baseWind);
+            let requestedWind = windSpeed * max(0, 1 + p(19) * altitude);
+            let excessWind = max(0, requestedWind - .75);
+            let speed = min(.75, requestedWind) + .15 * excessWind / (.15 + excessWind);
+            let wind = baseWind * (speed / max(.001, windSpeed));
+            if (edgeX) { vx += (.5 + wind.x * .45 - vx) * .11; }
+            if (edgeZ) { vz += (.5 + wind.y * .45 - vz) * .11; }
+        }
     }
     for (var j = 0u; j < u32(p(4)) && (!open || edge); j++) {
         let b = brushes[j];
@@ -226,11 +234,8 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     let inversionWarmth = select(.17,.24 + .08 * p(24),wrapped);
     let saturation = select(.68 - p(12) * forcing * .30,clamp(.78 + p(17) * .16 +
         select(0,localLift * .14 - max(0,uy) * .36 * p(27),open) - p(13) * altitude * .73
-        - layer * (.19 * p(15) + select(0,p(32),open)) + (1 - cap) * inversionWarmth + ground * .19, .09, 1),sky);
-    let mixedLayerTop = .14 + .08 * (1 - p(15)) - .09 * p(20) + .05 * p(17);
-    let inversionBase = p(16) - .13;
-    let cloudBase = select(.045,mix(mixedLayerTop,max(mixedLayerTop,inversionBase),unit((p(32) - .10) * 8)),wrapped);
-    let cloudLayer = select(1.,unit((altitude - cloudBase) * 24),open && sky);
+        - layer * select(.19 * p(15),p(32),open) + (1 - cap) * inversionWarmth + ground * .19, .09, 1),sky);
+    let cloudLayer = select(1.,unit((altitude - p(35)) * 24),open && sky);
     let excess = vapour - saturation;
     let condensed = max(0, excess) * p(10) * cloudLayer;
     vapour -= condensed;
@@ -240,8 +245,8 @@ fn tick(@builtin(global_invocation_id) position: vec3u) {
     let melt = ice * (1 - cold) * .035;
     cloud += melt - freeze;
     ice += freeze - melt;
-    let legacyBase = .095 + .18 * (1 - p(15)) * (1 - p(20) * .5);
-    let warmAir = select(0, unit((legacyBase - altitude) * 17), sky);
+    let warmLayerTop = .095 + .162 * (1 - p(15));
+    let warmAir = select(0, unit((warmLayerTop - altitude) * 17), sky && !wrapped);
     let drying = max(0, -excess) * p(11) + warmAir * (cloud + ice) * .42;
     let retainedCloud = cloud * cloudLayer;
     let retainedIce = ice * cloudLayer;
