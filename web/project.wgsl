@@ -16,13 +16,12 @@ fn project(@builtin(global_invocation_id) pos: vec3u) {
     let h = display.grid.y;
     let d = display.grid.z;
     let section = display.grid.w != 0;
-    let slice = section || d == 1;
-    if (pos.x >= w || pos.y >= select(d, h, slice)) { return; }
-    let z = select(select(pos.y, 0, d == 1), display.slice, section);
-    let y = select(0, pos.y, slice);
+    if (pos.x >= w || pos.y >= select(d, h, section)) { return; }
+    let z = select(pos.y, display.slice, section);
+    let y = select(0, pos.y, section);
     let start = z * h * w + pos.x;
     var value = field[start + y * w].water;
-    if (!slice) {
+    if (!section) {
         for (var level = 1u; level < h; level++) {
             value = max(value, field[start + level * w].water);
         }

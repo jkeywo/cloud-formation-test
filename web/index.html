@@ -23,7 +23,6 @@
     <div id="viewport">
       <canvas id="cpu" aria-label="Cloud simulation" tabindex="0"></canvas>
       <canvas id="gpu" aria-label="Cloud simulation" tabindex="0" hidden></canvas>
-      <svg id="brush-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
       <div class="viewport-top">
         <span id="view-label">3D ATMOSPHERE</span>
         <label class="field-label" for="field">Display</label>
@@ -40,7 +39,7 @@
       <div class="metrics" aria-label="Simulation performance">
         <span><b id="fps">—</b> FPS</span>
         <span><b id="hz">—</b> Hz</span>
-        <span id="dimensions">512 × 512</span>
+        <span id="dimensions">64 × 64 × 32</span>
       </div>
     </footer>
     <p id="status" role="status"></p>
@@ -48,11 +47,8 @@
   <aside aria-label="Simulation settings">
     <h2>Simulation</h2>
     <div class="setup">
-      <label id="world-label">World <select id="world-mode" title="Changing world mode restarts the atmosphere">
-        <option value="wrapped">Wrapped</option><option value="edges">Edge inflow</option>
-      </select></label>
       <label>Backend <select id="backend"><option value="cpu">CPU · Wasm</option><option value="gpu">GPU · WebGPU</option></select></label>
-      <label>Resolution <select id="size" title="Changing grid resolution restarts the atmosphere"><option value="256">256 × 256</option><option value="512">512 × 512</option><option value="1024">1024 × 1024</option></select></label>
+      <label>Resolution <select id="size" title="Changing grid resolution restarts the atmosphere"></select></label>
       <label>Seed <input id="seed" type="number" min="0" max="4294967295" step="1"></label>
     </div>
     <section class="control-group setup" aria-label="Cloud scenarios">
@@ -60,30 +56,12 @@
       <label>Conditions <select id="scenario"></select></label>
       <button id="load-scenario" disabled>Load scenario</button>
     </section>
-    <section class="control-group setup" aria-label="Canvas tools">
+    <section id="canvas-controls" class="control-group setup" aria-label="Canvas tools">
       <h2>Canvas tools</h2>
-      <button id="edit-slice" hidden>Edit a slice</button>
-      <button id="reset-camera" hidden>Reset camera</button>
-      <label id="slice-label" class="brush-range" hidden><span id="slice-title">Altitude</span>
-        <input id="brush-slice" type="range" min="0" max="100" step="1"></label>
-      <div id="brush-editor" class="setup">
-      <label>Brush <select id="brush-tool">
-        <option value="0">Moisture</option><option value="1">Dry air</option><option value="2">Updraft</option>
-        <option value="3">Inflow velocity</option>
-        <option value="4">Low pressure</option>
-      </select></label>
-      <label class="brush-range" title="Radius of the affected area as a percentage of the view">Brush radius
-        <input id="brush-size" type="range" min="2" max="24" step="1"></label>
-      <label class="brush-range" title="Relative intensity of the selected input">Brush strength
-        <input id="brush-strength" type="range" min="5" max="100" step="5"></label>
-      <label id="depth-label" class="brush-range" hidden>Brush depth
-        <input id="brush-depth" type="range" min="3" max="50" step="1"></label>
-      <button id="pin-tool" aria-pressed="false">Pin source</button>
-      <label>Sources <select id="source-list"><option value="">No sources</option></select></label>
-      <div class="source-actions"><button id="move-source" aria-pressed="false">Move</button>
-        <button id="delete-source">Delete</button></div>
-      </div>
-      <p id="brush-help">Drag on the canvas to add moisture.</p>
+      <button id="inspect-slice">Inspect a slice</button>
+      <button id="reset-camera">Reset camera</button>
+      <label id="slice-label" hidden><span id="slice-title">Depth 50%</span>
+        <input id="section-depth" aria-label="Cross-section depth" type="range" min="0" max="100" step="1" value="50"></label>
     </section>
     <div id="controls"></div>
     <button id="reset">Reset preset</button>

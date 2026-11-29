@@ -9,7 +9,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-EXPORTS = ["_weather_state", "_weather_parameters", "_weather_brushes", "_weather_tick", "_weather_projection",
+EXPORTS = ["_weather_state", "_weather_parameters", "_weather_tick", "_weather_projection",
            "_weather_rgba", "_weather_upload_state", "_weather_prepare_wrapped"]
 
 

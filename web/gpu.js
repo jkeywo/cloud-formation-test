@@ -22,15 +22,15 @@ export async function createGpu(canvas, onLost) {
     }
     const [computeModule, renderModule, projectModule, packModule, orbitModule] = await Promise.all(
       ['./weather.wgsl', './render.wgsl', './project.wgsl', './orbit-pack.wgsl', './orbit-render.wgsl'].map(shader));
-    const computePipeline = (module, entryPoint, constants) =>
-      device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint, constants } });
+    const computePipeline = (module, entryPoint) =>
+      device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
     const renderPipeline = module => device.createRenderPipelineAsync({
         layout: 'auto',
         vertex: { module, entryPoint: 'vertex' },
         fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
     });
     const [compute, render, project, pack, orbit] = await Promise.all([
-      Promise.all([0, 1, 2, 3].map(worldMode => computePipeline(computeModule, 'tick', { worldMode }))),
+      computePipeline(computeModule, 'tick'),
       renderPipeline(renderModule), computePipeline(projectModule, 'project'),
       computePipeline(packModule, 'pack'), renderPipeline(orbitModule),
     ]);
@@ -42,12 +42,9 @@ export async function createGpu(canvas, onLost) {
   }
 }
 
-function gpuWorlds(device, context, { compute: stencils, render, project, pack, orbit }, timing) {
+function gpuWorlds(device, context, { compute, render, project, pack, orbit }, timing) {
   const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniforms = Array.from({ length: 4 }, () => uniform(4 * weatherParameterCount));
-  const inputs = Array.from({ length: 4 }, () => device.createBuffer({
-    size: 128 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-  }));
   const display = uniform(32);
   const pose = uniform(64);
   const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
@@ -63,23 +60,22 @@ function gpuWorlds(device, context, { compute: stencils, render, project, pack, 
   }
   const group = (pipeline, buffers) => resources(pipeline, buffers.map(buffer => ({ buffer })));
 
-  function world({ state, dimensions }, sky, wrapped) {
+  function world({ state, dimensions }) {
     const [width, height, depth] = dimensions;
-    const compute = stencils[depth > 1 ? (wrapped ? 2 : 3) : Number(sky)];
     const fieldBytes = state.byteLength;
     const storage = (bytes, copy = 0) => device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | copy });
     const fields = [0, 1].map(() => storage(fieldBytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC));
     const image = storage(width * Math.max(height, depth) * 16);
     device.queue.writeBuffer(fields[0], 0, state);
     const computeGroups = fields.map((field, side) => uniforms.map((buffer, index) =>
-      group(compute, [field, fields[side ^ 1], inputs[index], buffer])));
+      group(compute, [field, fields[side ^ 1], buffer])));
     const projections = fields.map(field => group(project, [field, image, display]));
     const renderGroup = group(render, [image, display]);
-    const volume = depth > 1 ? device.createTexture({ dimension: '3d', size: dimensions, format: 'rgba8unorm',
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }) : null;
-    const texture = volume?.createView();
-    const packing = texture ? fields.map(buffer => resources(pack, [{ buffer }, texture])) : null;
-    const orbitGroup = texture ? resources(orbit, [texture, sampler, { buffer: pose }]) : null;
+    const volume = device.createTexture({ dimension: '3d', size: dimensions, format: 'rgba8unorm',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    const texture = volume.createView();
+    const packing = fields.map(buffer => resources(pack, [{ buffer }, texture]));
+    const orbitGroup = resources(orbit, [texture, sampler, { buffer: pose }]);
     let volumeDirty = true;
     let projected = null;
     let side = 0;
@@ -92,9 +88,8 @@ function gpuWorlds(device, context, { compute: stencils, render, project, pack, 
         if (ticks.length) {
           const pass = encoder.beginComputePass(timer?.computeWrites);
           pass.setPipeline(compute);
-          ticks.forEach(({ values, brush }, index) => {
+          ticks.forEach((values, index) => {
             device.queue.writeBuffer(uniforms[index], 0, values);
-            if (brush.length) device.queue.writeBuffer(inputs[index], 0, brush);
             pass.setBindGroup(0, computeGroups[side][index]);
             pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), depth);
             side ^= 1;
@@ -122,7 +117,7 @@ function gpuWorlds(device, context, { compute: stencils, render, project, pack, 
             const projection = encoder.beginComputePass();
             projection.setPipeline(project);
             projection.setBindGroup(0, projections[side]);
-            projection.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil((section || depth === 1 ? height : depth) / 8));
+            projection.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil((section ? height : depth) / 8));
             projection.end();
             projected = { section, slice };
           }
@@ -157,7 +152,7 @@ function gpuWorlds(device, context, { compute: stencils, render, project, pack, 
       destroy() {
         fields.forEach(field => field.destroy());
         image.destroy();
-        volume?.destroy();
+        volume.destroy();
       },
     };
   }

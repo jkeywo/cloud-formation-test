@@ -32,15 +32,14 @@ jobs:
           version: '4.0.23'
           actions-cache-folder: emsdk-cache
       - name: Build static site and test Wasm
-        run: python3 tools/build.py --test
+        run: |
+          python3 tools/build.py --test
+          node tests/wasm.js build/cloud-scalar.wasm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - run: node tests/browser.cjs --volume-touch
       - run: npm run test:gpu
-        env:
-          GPU_SOFTWARE: '1'
-      - run: node tests/browser.cjs --gpu --volume-parity
         env:
           GPU_SOFTWARE: '1'
       - uses: actions/upload-artifact@v4

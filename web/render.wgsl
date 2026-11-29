@@ -18,7 +18,7 @@ struct Vertex {
 }
 fn dimensions() -> vec2i {
     return vec2i(i32(display.grid.x), i32(select(display.grid.z, display.grid.y,
-        display.grid.w != 0 || display.grid.z == 1)));
+        display.grid.w != 0)));
 }
 fn cell(p: vec2i) -> vec4f {
     let grid = dimensions();
