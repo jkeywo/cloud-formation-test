@@ -7,6 +7,7 @@ const heatingPatches = ['NOAA Research Library · Surface Heating and Shallow Cu
 const parcelAscent = ['NOAA · Atmospheric Stability and Parcel Ascent', 'https://www.noaa.gov/jetstream/upperair/severe-weather'];
 const warmRain = ['NOAA · Precipitation', 'https://www.noaa.gov/jetstream/atmosphere/precipitation'];
 const relativeHumidity = ['National Weather Service · Humidity', 'https://www.weather.gov/lmk/humidity'];
+const sunlightScattering = ['NASA · Crepuscular Rays and Light Scattering', 'https://science.nasa.gov/earth/earth-observatory/crepuscular-rays-and-light-scattering-150090/'];
 
 const details = {
   lift: [
@@ -153,6 +154,16 @@ const details = {
     'Meteorologists use vertical cross-sections to see how clouds or storms are structured from the ground up.',
     'Moves the viewing plane horizontally through the lab’s 3D atmosphere. The percentage gives the plane’s position across the domain.',
     ['National Weather Service · Radar Reflectivity Cross-Sections', 'https://www.weather.gov/lmk/nws_radar_refl-cross-section'],
+  ],
+  'dynamic-lighting': [
+    'Clouds block part of the sunlight. Light scattered by the surrounding air makes the illuminated and shaded regions visible as crepuscular rays.',
+    'Adds atmospheric scattering, light shafts, and cloud shadows in the 3D cloud-water view. It changes the display only.',
+    sunlightScattering,
+  ],
+  'sun-angle': [
+    'The Sun rises and sets on opposite sides of the sky. At low angles, sunlight travels farther through the air, which scatters more of its blue light.',
+    'Moves the Sun along an illustrative arc from sunrise at 0° through noon at 90° to sunset at 180°.',
+    sunlightScattering,
   ],
   field: [
     'Water vapour is an invisible gas. Cloud droplets and ice crystals are condensed water. Meteorologists use different satellite bands to study moisture and clouds.',

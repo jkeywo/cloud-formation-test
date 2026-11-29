@@ -46,7 +46,7 @@ function gpuWorlds(device, context, { compute, render, project, pack, packCoarse
   const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniforms = Array.from({ length: 4 }, () => uniform(4 * weatherParameterCount));
   const display = uniform(32);
-  const pose = uniform(64);
+  const pose = uniform(80);
   const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   const packet = new ArrayBuffer(32);
   const integers = new Uint32Array(packet);

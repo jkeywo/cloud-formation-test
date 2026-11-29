@@ -191,11 +191,46 @@ async function checkThinCloudRendering(page) {
   assert.ok(thin[0] > clear[0] + 10, 'Thin condensate contributes visible light to the 3D view');
 }
 
+async function checkLightingOcclusion(page) {
+  const [groundLight, groundShadow, clearAir, shadowedAir] = await page.evaluate(async () => {
+    const assets = document.querySelector('script[type="module"]').src;
+    const [{ cpuRenderer }, { orbitCamera }] = await Promise.all([
+      import(new URL('cpu.js', assets)),
+      import(new URL('orbit.js', assets)),
+    ]);
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 96;
+    const renderer = cpuRenderer(canvas);
+    const camera = orbitCamera({}, () => true, () => {});
+    const gl = canvas.getContext('webgl2');
+    const dimensions = [32, 16, 32];
+    const empty = new Uint8Array(32 * 16 * 32 * 4);
+    const blocker = empty.slice();
+    for (let z = 12; z < 20; z++) for (let y = 3; y < 6; y++) for (let x = 12; x < 20; x++) {
+      blocker[((z * 16 + y) * 32 + x) * 4 + 1] = 220;
+    }
+    const read = (state, pose, x, y) => {
+      renderer.orbit(() => state, { dimensions }, 0, pose);
+      const pixel = new Uint8Array(4);
+      gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return pixel[0];
+    };
+    const overhead = camera.parameters(128, 96, 2.25, false, 32, 0, 90);
+    const level = camera.parameters(128, 96, 2.25, false, 32, 0, 22);
+    level.set([0,0,1,2.25, 1,0,0,2.026667, 0,1,0,1.52]);
+    return [read(empty, overhead, 64, 31), read(blocker, overhead, 64, 31),
+      read(empty, level, 46, 48), read(blocker, level, 46, 48)];
+  });
+  assert.ok(groundLight - groundShadow > 6, `Clouds darken the ground beneath them (${groundLight}, ${groundShadow})`);
+  assert.ok(clearAir - shadowedAir > 5, `Cloud shadows reduce scattered light in otherwise clear air (${clearAir}, ${shadowedAir})`);
+}
+
 async function checkSettingInfo(page) {
   await page.locator('#section').click();
   const before = await snapshot(page);
   const settings = await page.evaluate(() => cloudFormationTest.settings().parameters);
-  const controls = await page.locator('#clouds-panel input, #clouds-panel select').evaluateAll(inputs => inputs.map(input => ({
+  const controls = await page.locator('#clouds-panel input:visible, #clouds-panel select:visible').evaluateAll(inputs => inputs.map(input => ({
     id: input.id,
     title: input.getAttribute('aria-label') ?? input.labels[0]?.textContent,
     hasHelp: input.labels[0]?.nextElementSibling?.classList.contains('setting-info-button'),
@@ -222,6 +257,50 @@ async function checkSettingInfo(page) {
   assert.ok(await heating.evaluate(button => button === document.activeElement));
   assert.deepEqual(await page.evaluate(() => cloudFormationTest.settings().parameters), settings);
   assert.deepEqual(await snapshot(page), before);
+}
+
+async function checkLighting(page, canvasId) {
+  const canvas = page.locator(canvasId);
+  const render = async name => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return canvas.screenshot({ path: `artifacts/lighting-${canvasId.slice(1)}-${name}.png` });
+  };
+  const toggle = page.getByRole('checkbox', { name: 'Dynamic lighting' });
+  const angle = page.getByRole('slider', { name: 'Sun angle' });
+  await page.locator('#orbit').click();
+  await page.locator('#size').selectOption('32');
+  await selectScenario(page, 'cumulus');
+  await advance(page, 300);
+  const original = await snapshot(page);
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(await angle.isDisabled(), true);
+  const daylight = await render('standard');
+  await toggle.check();
+  const frames = [];
+  for (const [degrees, label] of [[0, 'Sunrise'], [22, 'Morning'], [90, 'Noon'], [180, 'Sunset']]) {
+    await angle.fill(String(degrees));
+    assert.equal(await angle.getAttribute('aria-valuetext'), `${degrees}° · ${label}`);
+    frames.push(await render(label.toLowerCase()));
+  }
+  assert.ok(!frames[0].equals(frames[2]), 'Sunrise and noon produce distinct renders');
+  assert.ok(!frames[0].equals(frames[3]), 'Sunrise and sunset light the scene from different directions');
+  assert.ok(!frames[2].equals(daylight), 'The lighting toggle enables an alternate render');
+  assert.deepEqual(await snapshot(page), original, 'Sun angle changes leave the paused atmosphere unchanged');
+
+  const sunHelp = page.getByRole('button', { name: 'About Sun angle' });
+  await sunHelp.click();
+  const dialog = page.getByRole('dialog', { name: 'Sun angle' });
+  assert.match(await dialog.getByRole('link').getAttribute('href'), /^https:\/\/science\.nasa\.gov\//);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+
+  await toggle.uncheck();
+  assert.ok((await render('restored')).equals(daylight), 'Switching lighting off restores the standard render');
+  await page.locator('#field').selectOption('vapour');
+  assert.equal(await toggle.isVisible(), false);
+  await page.locator('#field').selectOption('cloud');
+  await page.locator('#satellite').click();
+  assert.equal(await toggle.isVisible(), false);
+  await page.locator('#orbit').click();
 }
 
 async function rotateVolume(page) {
@@ -286,6 +365,8 @@ async function cpu(page, browser, url) {
   await checkVolumeResolution(page);
   await checkViews(page, '#cpu');
   await checkThinCloudRendering(page);
+  await checkLightingOcclusion(page);
+  await checkLighting(page, '#cpu');
   await checkPresets(page);
   await checkSettingInfo(page);
   const phase = await page.evaluate(() => cloudFormationTest.settings().forcingPhase);
@@ -343,6 +424,7 @@ async function gpu(page) {
   await checkVolumeResolution(page);
   await checkViews(page, '#gpu');
   await page.locator('#gpu').screenshot({ path: 'artifacts/orbit-webgpu.png' });
+  await checkLighting(page, '#gpu');
   await page.evaluate(() => window.testGpuDevice.destroy());
   await page.getByRole('status').filter({ hasText: 'device was lost' }).waitFor();
   assert.equal(await page.evaluate(() => cloudFormationTest.settings().activeBackend), 'cpu');

@@ -22,6 +22,8 @@ function loadSettings() {
     volumeSize: volumeHeights.has(raw?.volumeSize) ? raw.volumeSize : 64,
     seed: validSeed(raw?.seed) ? raw.seed : 1,
     field: raw?.field === 'vapour' ? 'vapour' : 'cloud',
+    dynamicLighting: raw?.dynamicLighting === true,
+    sunAngle: Number.isFinite(raw?.sunAngle) ? Math.min(180, Math.max(0, Math.round(raw.sunAngle))) : 28,
     slot: Number.isInteger(raw?.slot) && raw.slot >= 0 && raw.slot < 6 ? raw.slot : 0,
     slots: colours.map((_, index) => ({
       wrapped: cleanParameters({ ...scenarios.cumulus, ...raw?.slots?.[index]?.wrapped }),
@@ -54,6 +56,8 @@ let metricStart = performance.now();
 let frameCount = 0;
 let tickCount = 0;
 const sectionDepth = element('section-depth');
+const lightingToggle = element('dynamic-lighting');
+const sunAngle = element('sun-angle');
 const camera = orbitCamera(canvas, () => ready && settings.view === 'orbit', () => { dirty = true; });
 
 function cellCount(dimensions) {
@@ -94,6 +98,7 @@ function syncView() {
   element('inspect-slice').hidden = !orbit;
   element('reset-camera').hidden = !orbit;
   element('slice-label').hidden = !section;
+  element('lighting-controls').hidden = !orbit || settings.field === 'vapour';
   const depth = sectionDepth.value + '%';
   element('slice-title').textContent = 'Depth ' + depth;
   sectionDepth.setAttribute('aria-valuetext', depth);
@@ -114,6 +119,14 @@ function sync() {
   element('size').value = settings.volumeSize;
   element('seed').value = settings.seed;
   element('field').value = settings.field;
+  lightingToggle.checked = settings.dynamicLighting;
+  sunAngle.disabled = !settings.dynamicLighting;
+  sunAngle.value = settings.sunAngle;
+  const angle = settings.sunAngle;
+  const phase = angle === 0 ? 'Sunrise' : angle === 180 ? 'Sunset' : angle === 90 ? 'Noon'
+    : angle < 90 ? 'Morning' : 'Afternoon';
+  element('sun-angle-value').textContent = `${angle}° · ${phase}`;
+  sunAngle.setAttribute('aria-valuetext', element('sun-angle-value').textContent);
   element('dimensions').textContent = volumeLabel(settings.volumeSize, volumeHeights.get(settings.volumeSize));
   syncView();
   const vapour = settings.field === 'vapour';
@@ -217,6 +230,16 @@ for (const view of displayViews) {
 sectionDepth.oninput = syncView;
 element('inspect-slice').onclick = () => element('section').click();
 element('reset-camera').onclick = () => camera.reset();
+lightingToggle.onchange = () => {
+  settings.dynamicLighting = lightingToggle.checked;
+  save();
+  sync();
+};
+sunAngle.oninput = () => {
+  settings.sunAngle = sunAngle.valueAsNumber;
+  save();
+  sync();
+};
 element('backend').onchange = event => {
   settings.preferredBackend = event.target.value;
   save();
@@ -321,7 +344,8 @@ function draw(count) {
   const slice = section ? Math.min(depth - 1, Math.floor(sectionDepth.valueAsNumber / 100 * depth)) : 0;
   const vapour = settings.field === 'vapour';
   const time = (current.tick + count) / 60;
-  const pose = view === 'orbit' ? camera.parameters(pixelWidth, pixelHeight, p.opacity, vapour, width, time) : null;
+  const pose = view === 'orbit' ? camera.parameters(pixelWidth, pixelHeight, p.opacity, vapour, width, time,
+    settings.dynamicLighting && !vapour ? settings.sunAngle : undefined) : null;
   const display = { opacity: p.opacity, vapour, section, slice, camera: pose, time };
   const sample = benchmark;
   const completed = () => {

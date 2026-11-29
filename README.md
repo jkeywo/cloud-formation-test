@@ -17,6 +17,7 @@ Open [localhost:8080](http://localhost:8080). The Wasm path uses WebGL 2. WebGPU
 
 - The lab starts on **GPU · WebGPU** by default and falls back to **CPU · Wasm** if WebGPU is unavailable. A backend you select is remembered across visits.
 - The **3D** view opens by default. Drag with one finger or a mouse to orbit the atmosphere. Use the mouse wheel to zoom, or focus the canvas and use the arrow keys to orbit. **Reset camera** restores the opening angle.
+- In the 3D cloud-water view, enable **Dynamic lighting** for atmospheric scattering, cloud shadows on the ground, and light shafts through gaps in the clouds. **Sun angle** sweeps from sunrise at 0° through noon at 90° to sunset at 180°. These controls affect the rendering while paused or running. [NASA · Crepuscular rays and light scattering](https://science.nasa.gov/earth/earth-observatory/crepuscular-rays-and-light-scattering-150090/)
 - Air and clouds cross each horizontal seam into the opposite side of the world. The ground supplies heat and evaporation, and falling rain drains out at the ground.
 - **Satellite** projects the atmosphere from above. **Cross-section** shows a vertical slice at the selected depth. All three views share the same atmosphere. Each compute backend resumes its previous atmosphere when selected.
 - **Simulation** → **Resolution** offers **32 × 32 × 16**, **64 × 64 × 32** (default), **128 × 128 × 64**, and **256 × 256 × 64**. The largest grid adds horizontal detail and needs more memory. Changing the resolution or seed restarts the atmosphere on both backends.
