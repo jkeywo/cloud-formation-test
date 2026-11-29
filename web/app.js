@@ -99,7 +99,6 @@ function syncView() {
   element('reset-camera').hidden = !orbit;
   element('slice-label').hidden = !section;
   element('lighting-controls').hidden = !orbit || settings.field !== 'cloud';
-  element('rainbow-view').hidden = !orbit || !settings.dynamicLighting || settings.field !== 'cloud';
   const depth = sectionDepth.value + '%';
   element('slice-title').textContent = 'Depth ' + depth;
   sectionDepth.setAttribute('aria-valuetext', depth);
@@ -231,7 +230,6 @@ for (const view of displayViews) {
 sectionDepth.oninput = syncView;
 element('inspect-slice').onclick = () => element('section').click();
 element('reset-camera').onclick = () => camera.reset();
-element('rainbow-view').onclick = () => camera.faceRainbow(settings.sunAngle);
 lightingToggle.onchange = () => {
   settings.dynamicLighting = lightingToggle.checked;
   save();

@@ -44,13 +44,8 @@ h2 { font-size: .95rem; letter-spacing: .03em; font-weight: 650; margin: 0 0 12p
 .segmented button:is([aria-pressed="true"], [aria-selected="true"]) {
   background: #24403f; color: #b9f5e7; border-color: #547d77;
 }
-#lighting-controls {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px;
-  margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--line);
-  border-radius: 6px; background: #111b27; font-size: .875rem;
-}
+.lighting-toggle { margin-bottom: 10px; }
 #dynamic-lighting { width: 1rem; height: 1rem; margin: 0 3px 0 0; accent-color: var(--accent); }
-.slider.sun-control { flex: 1 1 200px; margin: 0; }
 .slider.sun-control output { max-width: none; }
 .sun-control input:disabled { cursor: default; opacity: .48; }
 #viewport, #droplets-viewport {

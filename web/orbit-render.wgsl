@@ -84,7 +84,7 @@ fn cloudDetail(position: vec3f) -> f32 {
     let dynamicLighting = camera.sun.w > .5 && !vapour;
     var direction = -camera.eye.xyz;
     let offset = camera.right.xyz * (screen.x * camera.right.w) + camera.up.xyz * (screen.y * camera.up.w);
-    var origin = -direction * 4 + vec3f(0,camera.flags.w,0);
+    var origin = -direction * 4;
     if (dynamicLighting) { direction = normalize(direction + offset / 4); }
     else { origin += offset; }
     let inverse = reciprocal(direction);

@@ -25,18 +25,6 @@
         <button id="section" aria-pressed="false">Cross-section</button>
       </div>
     </header>
-    <div id="lighting-controls" role="group" aria-label="3D lighting">
-      <div class="setting-title">
-        <input id="dynamic-lighting" type="checkbox">
-        <label for="dynamic-lighting" data-setting-info>Dynamic lighting</label>
-      </div>
-      <div class="slider sun-control">
-        <div class="setting-title"><label for="sun-angle" data-setting-info>Sun angle</label></div>
-        <output id="sun-angle-value" for="sun-angle"></output>
-        <input id="sun-angle" type="range" min="0" max="180" step="1" value="28" disabled>
-      </div>
-      <button id="rainbow-view" hidden>Face rainbow angle</button>
-    </div>
     <div id="viewport">
       <canvas id="cpu" aria-label="Cloud simulation" tabindex="0" hidden></canvas>
       <canvas id="gpu" aria-label="Cloud simulation" tabindex="0"></canvas>
@@ -100,6 +88,18 @@
       </div>
     </section>
     <div id="controls"></div>
+    <section id="lighting-controls" class="control-group" aria-labelledby="lighting-title">
+      <h2 id="lighting-title">Lighting</h2>
+      <div class="setting-title lighting-toggle">
+        <input id="dynamic-lighting" type="checkbox">
+        <label for="dynamic-lighting" data-setting-info>Dynamic lighting</label>
+      </div>
+      <div class="slider sun-control">
+        <div class="setting-title"><label for="sun-angle" data-setting-info>Sun angle</label></div>
+        <output id="sun-angle-value" for="sun-angle"></output>
+        <input id="sun-angle" type="range" min="0" max="180" step="1" value="28" disabled>
+      </div>
+    </section>
     <button id="reset">Reset preset</button>
   </aside>
   </div>

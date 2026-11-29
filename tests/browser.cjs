@@ -250,16 +250,20 @@ async function checkPrecipitationRendering(page) {
       return data;
     };
     const water = fill(3), snowWater = fill(0), hailWater = fill(1);
-    const read = (liquid, frozen, sunAngle) => {
+    const read = (liquid, frozen, sunAngle, cameraBasis) => {
       const pose = camera.parameters(128, 96, 2.25, false, 32, 0, sunAngle);
+      if (cameraBasis) pose.set(cameraBasis);
       renderer.orbit(() => liquid, { dimensions }, 0, pose, () => frozen);
       const pixel = new Uint8Array(4);
       gl.readPixels(64, 48, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
       return [...pixel];
     };
     const ordinary = [read(water, empty), read(empty, snowWater), read(empty, hailWater), read(water, empty, 22)];
-    camera.faceRainbow(22);
-    return [...ordinary.slice(0, 3), read(water, empty, 22), ordinary[3], read(empty, empty, 22), read(empty, snowWater, 22)];
+    // With the Sun at 22°, this basis puts the centre ray 41.4° from the antisolar axis.
+    const bowView = [.895346, .420478, .14681, 2.25, .161809, 0, -.986822, 2.026667,
+      -.414937, .907303, -.068037, 1.52];
+    return [...ordinary.slice(0, 3), read(water, empty, 22, bowView), ordinary[3],
+      read(empty, empty, 22, bowView), read(empty, snowWater, 22, bowView)];
   });
   assert.ok(rain[2] - rain[0] > 30 && snow[0] - rain[0] > 30 && hail[2] - hail[1] > 25,
     `Rain, snow and hail have distinct colours (${rain}, ${snow}, ${hail})`);
@@ -311,12 +315,15 @@ async function checkLighting(page, canvasId) {
       style: '#viewport .viewport-top, #legend { visibility: hidden !important; }',
     });
   };
-  const toggle = page.getByRole('checkbox', { name: 'Dynamic lighting' });
-  const angle = page.getByRole('slider', { name: 'Sun angle' });
+  const lighting = page.getByRole('complementary', { name: 'Simulation settings', exact: true })
+    .getByRole('region', { name: 'Lighting', exact: true });
+  const toggle = lighting.getByRole('checkbox', { name: 'Dynamic lighting' });
+  const angle = lighting.getByRole('slider', { name: 'Sun angle' });
   await page.locator('#orbit').click();
   await page.locator('#size').selectOption('32');
   await selectScenario(page, 'cumulus');
   await advance(page, 300);
+  assert.equal(await page.locator('#rainbow-view').count(), 0);
   const original = await snapshot(page);
   assert.equal(await toggle.isChecked(), false);
   assert.equal(await angle.isDisabled(), true);

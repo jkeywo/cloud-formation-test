@@ -5,7 +5,6 @@ export function orbitCamera(canvases, enabled, invalidate) {
   let yaw = initialYaw;
   let pitch = initialPitch;
   let zoom = 1;
-  let targetHeight = 0;
   let drag;
   function rotate(dx, dy) {
     yaw = (yaw - dx * .008) % (2 * Math.PI);
@@ -51,22 +50,6 @@ export function orbitCamera(canvases, enabled, invalidate) {
       yaw = initialYaw;
       pitch = initialPitch;
       zoom = 1;
-      targetHeight = 0;
-      invalidate();
-    },
-    faceRainbow(sunAngle) {
-      const arc = sunAngle * Math.PI / 180;
-      const elevation = Math.asin(Math.sin(arc));
-      const sunYaw = Math.atan2(.81 * Math.cos(arc), -.58643 * Math.cos(arc));
-      pitch = Math.min(1.45, elevation + .05);
-      const angle = 41.4 * Math.PI / 180;
-      targetHeight = -.30;
-      const offset = (Math.cos(angle) - Math.sin(pitch) * Math.sin(elevation)) / (Math.cos(pitch) * Math.cos(elevation));
-      if (Math.abs(offset) <= 1) yaw = sunYaw - Math.acos(offset);
-      else {
-        yaw = sunYaw;
-        pitch = elevation - angle;
-      }
       invalidate();
     },
     parameters(width, height, opacity, vapour, columns, time, sunAngle, precipitationOnly = false) {
@@ -80,7 +63,7 @@ export function orbitCamera(canvases, enabled, invalidate) {
         r * s, y, r * c, opacity,
         c, 0, -s, scale * Math.max(1, aspect),
         -s * y, r, -c * y, scale * Math.max(1, 1 / aspect),
-        vapour ? 1 : precipitationOnly ? 2 : 0, 16 + columns * .3125, time, targetHeight,
+        vapour ? 1 : precipitationOnly ? 2 : 0, 16 + columns * .3125, time, 0,
         .81 * horizon, Math.sin(arc), -.58643 * horizon, Number(sunAngle !== undefined),
       );
     },
@@ -168,7 +151,7 @@ void main() {
   bool dynamicLighting = pose[4].w > .5 && !vapour;
   vec3 direction = -pose[0].xyz;
   vec3 offset = pose[1].xyz * (screen.x * pose[1].w) + pose[2].xyz * (screen.y * pose[2].w);
-  vec3 origin = -direction * 4. + vec3(0,pose[3].w,0);
+  vec3 origin = -direction * 4.;
   if (dynamicLighting) direction = normalize(direction + offset / 4.);
   else origin += offset;
   vec3 inverse = reciprocal(direction);
