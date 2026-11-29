@@ -164,6 +164,33 @@ async function checkViews(page, canvasId) {
   await page.locator('#field').selectOption('cloud');
 }
 
+async function checkThinCloudRendering(page) {
+  const [clear, thin] = await page.evaluate(async () => {
+    const assets = document.querySelector('script[type="module"]').src;
+    const [{ cpuRenderer }, { orbitCamera }] = await Promise.all([
+      import(new URL('cpu.js', assets)),
+      import(new URL('orbit.js', assets)),
+    ]);
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 96;
+    const renderer = cpuRenderer(canvas);
+    const camera = orbitCamera({}, () => true, () => {});
+    const pose = camera.parameters(canvas.width, canvas.height, 2.25, false, 32, 0);
+    const dimensions = [32, 16, 32];
+    const state = new Uint8Array(32 * 16 * 32 * 4);
+    const gl = canvas.getContext('webgl2');
+    return [0, 2].map(cloudWater => {
+      for (let i = 1; i < state.length; i += 4) state[i] = cloudWater;
+      renderer.orbit(() => state, { dimensions }, 0, pose);
+      const pixel = new Uint8Array(4);
+      gl.readPixels(canvas.width / 2, canvas.height / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return [...pixel];
+    });
+  });
+  assert.ok(thin[0] > clear[0] + 10, 'Thin condensate contributes visible light to the 3D view');
+}
+
 async function checkSettingInfo(page) {
   await page.locator('#section').click();
   const before = await snapshot(page);
@@ -253,6 +280,7 @@ async function checkLegacySettings(page, url) {
 async function cpu(page, browser, url) {
   await checkVolumeResolution(page);
   await checkViews(page, '#cpu');
+  await checkThinCloudRendering(page);
   await checkPresets(page);
   await checkSettingInfo(page);
   const phase = await page.evaluate(() => cloudFormationTest.settings().forcingPhase);

@@ -99,8 +99,9 @@ export function cpuRenderer(canvas) {
   const texture = gl.createTexture();
   const volume = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_3D, volume);
-  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST);
   gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAX_LEVEL, 2);
   for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {
     gl.texParameteri(gl.TEXTURE_3D, axis, gl.CLAMP_TO_EDGE);
   }
@@ -121,6 +122,7 @@ export function cpuRenderer(canvas) {
       }
       if (world !== previousWorld || tick !== previousTick) {
         gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, w, h, d, gl.RGBA, gl.UNSIGNED_BYTE, pack());
+        gl.generateMipmap(gl.TEXTURE_3D);
         previousWorld = world;
         previousTick = tick;
       }

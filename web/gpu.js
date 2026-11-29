@@ -29,20 +29,20 @@ export async function createGpu(canvas, onLost) {
         vertex: { module, entryPoint: 'vertex' },
         fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
     });
-    const [compute, render, project, pack, orbit] = await Promise.all([
+    const [compute, render, project, pack, packCoarse, orbit] = await Promise.all([
       computePipeline(computeModule, 'tick'),
       renderPipeline(renderModule), computePipeline(projectModule, 'project'),
-      computePipeline(packModule, 'pack'), renderPipeline(orbitModule),
+      computePipeline(packModule, 'pack'), computePipeline(packModule, 'packCoarse'), renderPipeline(orbitModule),
     ]);
     device.lost.then(onLost);
-    return gpuWorlds(device, context, { compute, render, project, pack, orbit }, timing);
+    return gpuWorlds(device, context, { compute, render, project, pack, packCoarse, orbit }, timing);
   } catch (error) {
     device.destroy();
     throw error;
   }
 }
 
-function gpuWorlds(device, context, { compute, render, project, pack, orbit }, timing) {
+function gpuWorlds(device, context, { compute, render, project, pack, packCoarse, orbit }, timing) {
   const uniform = size => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniforms = Array.from({ length: 4 }, () => uniform(4 * weatherParameterCount));
   const display = uniform(32);
@@ -71,11 +71,16 @@ function gpuWorlds(device, context, { compute, render, project, pack, orbit }, t
       group(compute, [field, fields[side ^ 1], buffer])));
     const projections = fields.map(field => group(project, [field, image, display]));
     const renderGroup = group(render, [image, display]);
-    const volume = device.createTexture({ dimension: '3d', size: dimensions, format: 'rgba8unorm',
+    const volume = device.createTexture({ dimension: '3d', size: dimensions, format: 'rgba8unorm', mipLevelCount: 3,
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
-    const texture = volume.createView();
-    const packing = fields.map(buffer => resources(pack, [{ buffer }, texture]));
-    const orbitGroup = resources(orbit, [texture, sampler, { buffer: pose }]);
+    const fine = volume.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+    const coarse = volume.createView({ baseMipLevel: 2, mipLevelCount: 1 });
+    const packing = fields.map(buffer => resources(pack, [{ buffer }, fine]));
+    const coarsePacking = device.createBindGroup({
+      layout: packCoarse.getBindGroupLayout(0),
+      entries: [{ binding: 1, resource: coarse }, { binding: 2, resource: fine }, { binding: 3, resource: sampler }],
+    });
+    const orbitGroup = resources(orbit, [volume.createView(), sampler, { buffer: pose }]);
     let volumeDirty = true;
     let projected = null;
     let side = 0;
@@ -105,6 +110,9 @@ function gpuWorlds(device, context, { compute, render, project, pack, orbit }, t
             upload.setPipeline(pack);
             upload.setBindGroup(0, packing[side]);
             upload.dispatchWorkgroups(Math.ceil(width / 4), Math.ceil(height / 4), Math.ceil(depth / 4));
+            upload.setPipeline(packCoarse);
+            upload.setBindGroup(0, coarsePacking);
+            upload.dispatchWorkgroups(Math.ceil(width / 16), Math.ceil(height / 16), Math.ceil(depth / 16));
             upload.end();
             volumeDirty = false;
           }

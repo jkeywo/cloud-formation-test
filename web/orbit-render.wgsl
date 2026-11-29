@@ -38,7 +38,10 @@ fn cloudDetail(position: vec3f) -> f32 {
     let exit = max(a,b);
     let start = max(max(entry.x,entry.y),entry.z);
     let end = min(min(exit.x,exit.y),exit.z);
-    var sky = mix(vec3f(.040,.087,.15),vec3f(.16,.26,.37),clamp(input.uv.y,0,1));
+    let vapour = camera.flags.x > .5;
+    let skyHeight = clamp(input.uv.y,0,1);
+    var sky = select(mix(vec3f(.13,.31,.52),vec3f(.44,.61,.75),skyHeight),
+                     mix(vec3f(.040,.087,.15),vec3f(.16,.26,.37),skyHeight),vapour);
     let ground = origin + direction * ((-.58 - origin.y) * inverse.y);
     if (direction.y < -.00001 && ground.y < origin.y && max(abs(ground.x),abs(ground.z)) < 1) {
         let grid = abs(fract(ground.xz * 8 + .5) - .5);
@@ -53,32 +56,48 @@ fn cloudDetail(position: vec3f) -> f32 {
             var tex = point / (extent * 2) + .5;
             tex.y = 1 - tex.y;
             let water = textureSampleLevel(volume,interpolator,tex,0);
-            let vapour = camera.flags.x > .5;
-            var density = select(water.y + water.z, max(0,water.x - .24) * .45, vapour);
-            if (!vapour) {
-                if (density > .012) {
-                    let grain = cloudDetail(tex * vec3f(42,22,42) + camera.flags.z * vec3f(.29,.11,.18));
-                    let edge = 1 - smoothstep(.045,.19,density);
-                    let shaped = max(0,density - .010 - edge * .038 * grain);
-                    density = pow(shaped,.78) * 1.75;
-                } else { density = 0; }
-                density += water.w * .20;
+            var cloudWater = water.yz;
+            if (!vapour) { cloudWater = mix(cloudWater,textureSampleLevel(volume,interpolator,tex,2).yz,.45); }
+            let condensate = cloudWater.x + cloudWater.y;
+            let rainDensity = water.w * .20;
+            var cloudDensity = 0.;
+            if (!vapour && condensate > 0.) {
+                // Give thin condensate a soft opacity, with texture proportional to its density.
+                cloudDensity = 1.25 * pow(condensate,.76);
+                if (condensate > .006) {
+                    let grain = cloudDetail(tex * vec3f(36,22,36) + camera.flags.z * vec3f(.16,.08,.11));
+                    cloudDensity *= mix(1.,mix(.90,1.10,grain),smoothstep(.006,.020,condensate));
+                }
             }
+            var density = select(cloudDensity + rainDensity, max(0,water.x - .24) * .45, vapour);
             let sideDistance = min(min(tex.x,1 - tex.x),min(tex.z,1 - tex.z));
             density *= smoothstep(0,.075,sideDistance);
-            if (density < .006) { continue; }
-            let sunStep = vec3f(-.042,-.065,-.034);
-            let lit = textureSampleLevel(volume,interpolator,tex + sunStep,0);
-            let farther = textureSampleLevel(volume,interpolator,tex + sunStep * 2.8,0);
-            let shadow = lit.y + lit.z + .65 * (farther.y + farther.z);
-            let light = .29 + .71 * exp(-2.4 * shadow);
-            var colour = mix(vec3f(.39,.48,.60),mix(vec3f(1,.98,.95),vec3f(.80,.89,1),clamp(water.z * 5,0,1)),light);
-            if (!vapour) { colour = mix(colour,vec3f(.26,.34,.44),clamp(water.w * .20 / max(.02,density),0,1)); }
-            if (vapour) { colour = vec3f(.30,.87,.72); }
+            if (density < select(.001,.006,vapour)) { continue; }
+            var colour = vec3f(.30,.87,.72);
+            if (!vapour) {
+                let rainColour = vec3f(.36,.43,.51);
+                colour = rainColour;
+                if (cloudDensity > 0.) {
+                    // Sample sunward condensate for direct light and keep diffuse skylight in shadow.
+                    let sunStep = vec3f(-.045,-.078,-.033);
+                    let nearSun = textureSampleLevel(volume,interpolator,tex + sunStep,0);
+                    let farSun = textureSampleLevel(volume,interpolator,tex + sunStep * 3.,0);
+                    let opticalDepth = .21 * condensate + .50 * (nearSun.y + nearSun.z) + .90 * (farSun.y + farSun.z);
+                    let sunlight = exp(-5.4 * opticalDepth);
+                    let ambient = mix(vec3f(.43,.50,.60),vec3f(.62,.69,.78),1. - tex.y);
+                    let sunColour = mix(vec3f(1.,.985,.96),vec3f(.88,.94,1.),cloudWater.y / condensate);
+                    colour = mix(ambient,sunColour,sunlight);
+                    colour = mix(colour,rainColour,rainDensity / (cloudDensity + rainDensity));
+                }
+                // Blend cloud and daylight in approximate linear light.
+                colour *= colour;
+            }
             let alpha = 1 - exp(-density * camera.eye.w * stepSize * select(10.,5.,vapour));
             cloud += (1 - cloud.a) * vec4f(colour * alpha, alpha);
             if (cloud.a > .985) { break; }
         }
     }
-    return vec4f(cloud.rgb + (1 - cloud.a) * sky,1);
+    let background = select(sky * sky,sky,vapour);
+    let result = cloud.rgb + (1 - cloud.a) * background;
+    return vec4f(select(sqrt(result),result,vapour),1);
 }

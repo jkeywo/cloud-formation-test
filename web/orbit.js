@@ -102,7 +102,10 @@ void main() {
   vec3 entry = min(a,b), exit = max(a,b);
   float start = max(max(entry.x,entry.y),entry.z);
   float end = min(min(exit.x,exit.y),exit.z);
-  vec3 sky = mix(vec3(.040,.087,.15),vec3(.16,.26,.37),clamp(uv.y,0.,1.));
+  bool vapour = pose[3].x > .5;
+  float skyHeight = clamp(uv.y,0.,1.);
+  vec3 sky = vapour ? mix(vec3(.040,.087,.15),vec3(.16,.26,.37),skyHeight)
+                    : mix(vec3(.13,.31,.52),vec3(.44,.61,.75),skyHeight);
   vec3 ground = origin + direction * ((-.58 - origin.y) * inverse.y);
   if (direction.y < -.00001 && ground.y < origin.y && max(abs(ground.x),abs(ground.z)) < 1.) {
     vec2 grid = abs(fract(ground.xz * 8. + .5) - .5);
@@ -116,31 +119,49 @@ void main() {
       vec3 point = origin + direction * (start + (float(i) + .5) * stepSize);
       vec3 tex = point / (extent * 2.) + .5;
       tex.y = 1. - tex.y;
-      vec4 water = texture(volume,tex);
-      bool vapour = pose[3].x > .5;
-      float density = vapour ? max(0.,water.x - .24) * .45 : water.y + water.z;
-      if (!vapour && density > .012) {
-        float grain = cloudDetail(tex * vec3(42.,22.,42.) + pose[3].z * vec3(.29,.11,.18));
-        float edge = 1. - smoothstep(.045,.19,density);
-        float shaped = max(0.,density - .010 - edge * .038 * grain);
-        density = pow(shaped,.78) * 1.75;
-      } else if (!vapour) density = 0.;
-      if (!vapour) density += water.w * .20;
+      vec4 water = textureLod(volume,tex,0.);
+      vec2 cloudWater = water.yz;
+      if (!vapour) cloudWater = mix(cloudWater,textureLod(volume,tex,2.).yz,.45);
+      float condensate = cloudWater.x + cloudWater.y;
+      float rainDensity = water.w * .20;
+      float cloudDensity = 0.;
+      if (!vapour && condensate > 0.) {
+        // Give thin condensate a soft opacity, with texture proportional to its density.
+        cloudDensity = 1.25 * pow(condensate,.76);
+        if (condensate > .006) {
+          float grain = cloudDetail(tex * vec3(36.,22.,36.) + pose[3].z * vec3(.16,.08,.11));
+          cloudDensity *= mix(1.,mix(.90,1.10,grain),smoothstep(.006,.020,condensate));
+        }
+      }
+      float density = vapour ? max(0.,water.x - .24) * .45 : cloudDensity + rainDensity;
       float sideDistance = min(min(tex.x,1. - tex.x),min(tex.z,1. - tex.z));
       density *= smoothstep(0.,.075,sideDistance);
-      if (density < .006) continue;
-      vec3 sunStep = vec3(-.042,-.065,-.034);
-      vec4 lit = texture(volume,tex + sunStep);
-      vec4 farther = texture(volume,tex + sunStep * 2.8);
-      float shadow = lit.y + lit.z + .65 * (farther.y + farther.z);
-      float light = .29 + .71 * exp(-2.4 * shadow);
-      vec3 colour = mix(vec3(.39,.48,.60),mix(vec3(1.,.98,.95),vec3(.80,.89,1.),clamp(water.z * 5.,0.,1.)),light);
-      if (!vapour) colour = mix(colour,vec3(.26,.34,.44),clamp(water.w * .20 / max(.02, density),0.,1.));
-      if (vapour) colour = vec3(.30,.87,.72);
+      if (density < (vapour ? .006 : .001)) continue;
+      vec3 colour = vec3(.30,.87,.72);
+      if (!vapour) {
+        vec3 rainColour = vec3(.36,.43,.51);
+        colour = rainColour;
+        if (cloudDensity > 0.) {
+          // Sample sunward condensate for direct light and keep diffuse skylight in shadow.
+          vec3 sunStep = vec3(-.045,-.078,-.033);
+          vec4 nearSun = textureLod(volume,tex + sunStep,0.);
+          vec4 farSun = textureLod(volume,tex + sunStep * 3.,0.);
+          float opticalDepth = .21 * condensate + .50 * (nearSun.y + nearSun.z) + .90 * (farSun.y + farSun.z);
+          float sunlight = exp(-5.4 * opticalDepth);
+          vec3 ambient = mix(vec3(.43,.50,.60),vec3(.62,.69,.78),1. - tex.y);
+          vec3 sunColour = mix(vec3(1.,.985,.96),vec3(.88,.94,1.),cloudWater.y / condensate);
+          colour = mix(ambient,sunColour,sunlight);
+          colour = mix(colour,rainColour,rainDensity / (cloudDensity + rainDensity));
+        }
+        // Blend cloud and daylight in approximate linear light.
+        colour *= colour;
+      }
       float alpha = 1. - exp(-density * pose[0].w * stepSize * (vapour ? 5. : 10.));
       cloud += (1. - cloud.a) * vec4(colour * alpha, alpha);
       if (cloud.a > .985) break;
     }
   }
-  pixel = vec4(cloud.rgb + (1. - cloud.a) * sky,1.);
+  vec3 background = vapour ? sky : sky * sky;
+  vec3 result = cloud.rgb + (1. - cloud.a) * background;
+  pixel = vec4(vapour ? result : sqrt(result),1.);
 }`;
