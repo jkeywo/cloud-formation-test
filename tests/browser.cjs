@@ -263,7 +263,10 @@ async function checkLighting(page, canvasId) {
   const canvas = page.locator(canvasId);
   const render = async name => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    return canvas.screenshot({ path: `artifacts/lighting-${canvasId.slice(1)}-${name}.png` });
+    return canvas.screenshot({
+      path: `artifacts/lighting-${canvasId.slice(1)}-${name}.png`,
+      style: '#viewport .viewport-top, #legend { visibility: hidden !important; }',
+    });
   };
   const toggle = page.getByRole('checkbox', { name: 'Dynamic lighting' });
   const angle = page.getByRole('slider', { name: 'Sun angle' });
